@@ -23,14 +23,32 @@ files and the proof that opens them are on BLS12-381.
 
 ## Building
 
+Run from the repository root with Foundry 1.5.1, solc 0.8.39 and EVM version Prague. In a Git checkout, initialise the pinned dependencies.
+Skip this step for the audit archive, which already includes both submodules.
+
+```sh
+git submodule update --init contracts/poolv2/lib/forge-std contracts/poolv2/lib/solady
 ```
-git submodule update --init contracts/poolv2/lib/forge-std contracts/poolv2/lib/solady   # in a git checkout only: the audit archive holds both already, at the pinned commits
-cd taxis/sol && forge test               # solc 0.8.39, via-IR; first: the poolv2 Taxis suites read its out/
-cd contracts/poolv2 && forge test        # Foundry 1.5.1, solc 0.8.39, evm prague
-cd contracts/poolv2 && forge build       # before any forge script: the deploy reads the vendored zk artifacts from out/
-cd taxis && cargo test --locked          # and taxis/gate/core, taxis/gate/burn
-cd contracts/sp1/pool-s/cxfer-core && cargo test
-cd contracts/poolv2/ziren-fri72/core && cargo test --locked
+
+Run the Solidity suites in order.
+
+```sh
+(cd taxis/sol && forge test) &&
+(cd contracts/poolv2 && forge build && forge test)
+```
+
+Build Taxis first (via-IR). Pool V2 tests read `taxis/sol/out/` and can skip entire suites without it.
+Run a full Pool V2 build before tests or scripts because deployment code reads vendored zk artifacts from `out/`.
+See the [local test checklist](README.md#local-test-checklist) and [audit results](#what-was-run-and-what-was-not).
+
+Run the Rust tests from the repository root with a current stable toolchain. Some locked dependencies require Rust 2024 edition support.
+
+```sh
+(cd taxis && cargo test --locked) &&
+(cd taxis/gate/core && cargo test --locked) &&
+(cd taxis/gate/burn && cargo test --locked) &&
+(cd contracts/sp1/pool-s/cxfer-core && cargo test --locked) &&
+(cd contracts/poolv2/ziren-fri72/core && cargo test --locked)
 ```
 
 `contracts/poolv2/foundry.toml` compiles only `vendor/zk-stages-*/**` with via-IR (as zk-stages builds them); every other

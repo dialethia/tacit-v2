@@ -55,26 +55,58 @@ After a lethe's NFT is burned, one proof of the gate program opens every share, 
 
 ## Build and test
 
-The commands below are the tree's own. The pool, the bridge, txBTC and Starfish build with Foundry 1.5.1, solc 0.8.39 and EVM version prague.
+The pool, the bridge, txBTC and Starfish build with Foundry 1.5.1, solc 0.8.39 and EVM version Prague.
 
 ### The pool, the bridge and txBTC
 
-From [`AUDIT-SCOPE.md`](AUDIT-SCOPE.md), "Building":
+Start at the repository root. The first run fetches the two [pinned submodules](SOURCES.md) and solc unless they are already cached.
+Leave `MAINNET_RPC_URL`, `SEPOLIA_RPC_URL`, `FORK_GAS_EXPORT`, `WALLET_FORK_OUT` and `BRIDGE_GEN2_EXPORT` unset for the local run.
 
 ```sh
-git submodule update --init contracts/poolv2/lib/forge-std contracts/poolv2/lib/solady
-cd taxis/sol && forge test               # solc 0.8.39, via-IR; first: the poolv2 Taxis suites read its out/
-cd contracts/poolv2 && forge test        # Foundry 1.5.1, solc 0.8.39, evm prague
-cd contracts/poolv2 && forge build       # before any forge script: the deploy reads the vendored zk artifacts from out/
-cd taxis && cargo test --locked          # and taxis/gate/core, taxis/gate/burn
-cd contracts/sp1/pool-s/cxfer-core && cargo test
-cd contracts/poolv2/ziren-fri72/core && cargo test --locked
+git submodule update --init contracts/poolv2/lib/forge-std contracts/poolv2/lib/solady &&
+(cd taxis/sol && forge test) &&
+(cd contracts/poolv2 && forge build && forge test)
 ```
 
-`forge-std` and `solady` are git submodules under `contracts/poolv2/lib` (`.gitmodules`). [`SOURCES.md`](SOURCES.md) names the commit of each.
+#### Local test checklist
 
-The JavaScript suites (`tests/pool-v2-*`, `tests/wallet-audit/`, `tests/wallet-fork/`, `tests/taxis-*.test.mjs`) and `dapp/pool-v2` import modules of the Tacit web application: `dapp/vendor/*.min.js` and wallet modules that sit beside `dapp/pool-v2` there.
-Those modules are not in this repository, so these suites do not run from a clone of it alone.
+- [ ] Compare the totals with the [audit run and its expected skips](AUDIT-SCOPE.md#what-was-run-and-what-was-not).
+  Taxis recorded 876 passed and 5 skipped. Pool V2 recorded 1,310 passed and 35 skipped. Both had zero failures.
+- [ ] After both builds, check that the Taxis integration tests actually ran. This subset of Pool V2 recorded 138 passes and no skips.
+
+```sh
+(cd contracts/poolv2 && forge test --match-path 'test/Taxis*.t.sol')
+```
+
+If whole suites skip in `setUp()`, rebuild Taxis to refresh `taxis/sol/out/`. If the deployment test cannot find `ZkStatementStage.json`, run the full Pool build above.
+A filtered test run alone can miss contracts loaded from disk. The [seat lifecycle tests](contracts/poolv2/test/TaxisWeLifecycle.t.sol) stub the header relay and proof check, so they cannot confirm a live Bitcoin redemption.
+
+- [ ] Run the standalone JavaScript checks (tested with Node.js 25.2.1, no npm install).
+
+```sh
+node tests/pool-v2-artifacts.test.mjs &&
+node tests/pool-v2-verifier-gas.test.mjs &&
+node tests/taxis-pool-checks.test.mjs &&
+node tests/pool-v2-poseidon2.test.mjs
+```
+
+Expect five artifact checks, two verifier files, four Taxis checks and 144 JavaScript vectors.
+Without the circuit builds, Poseidon2 skips `perm3` and `perm4` and reports zero circuit vectors even on success.
+
+The wallet and relay suites depend on files from the Tacit web application, including `dapp/vendor/*.min.js` bundles and wallet modules alongside `dapp/pool-v2`.
+This repository omits those dependencies. The four checks above do not exercise the wallet end to end.
+
+#### Rust
+
+Use a current stable Rust toolchain for the [Rust tests](AUDIT-SCOPE.md#building). Some locked dependencies require Rust 2024 edition support. Cargo downloads missing dependencies on the first run.
+
+```sh
+(cd taxis && cargo test --locked) &&
+(cd taxis/gate/core && cargo test --locked) &&
+(cd taxis/gate/burn && cargo test --locked) &&
+(cd contracts/sp1/pool-s/cxfer-core && cargo test --locked) &&
+(cd contracts/poolv2/ziren-fri72/core && cargo test --locked)
+```
 
 ### Starfish
 

@@ -63,7 +63,8 @@ contract V2DepositRouterForkTest is Test {
         (uint64 p, uint64 s) = live.pools(V2_ETH);
         uint256 shareCount = uint256(AMOUNT) * (uint256(s) + VIRTUAL_ETH) / (uint256(p) + VIRTUAL_ETH);
         assertFalse(live.stale(V2_ETH, shareCount, AMOUNT));
-        bytes32 body = keccak256("pool-v2 fork body") & bytes32(~uint256(0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000));
+        bytes32 body = keccak256("pool-v2 fork body")
+            & bytes32(~uint256(0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000));
         ShieldBoxes.Intent memory back =
             ShieldBoxes.Intent(ETH, 77, keccak256(""), alice, uint64(block.timestamp + 60 days), 0);
         address box = boxes.boxOf(back);
@@ -102,6 +103,7 @@ contract V2DepositRouterForkTest is Test {
     uint256 constant VIRTUAL_DAI = 1e8; // TacitBlocksV2._virtual(DAI)
 
     /// The same run for an ERC-20: the router approves the live chain, which pulls the exit, and nothing stays behind.
+    /// If no block takes the deposit, reclaim returns DAI directly to the named refund address.
     function test_poolV2Erc20NoteIntoLiveV2() public {
         string memory rpc = vm.envOr("MAINNET_RPC_URL", string(""));
         if (bytes(rpc).length == 0) {
@@ -120,17 +122,13 @@ contract V2DepositRouterForkTest is Test {
         assertEq(router.v2AssetOf(POOL_DAI), V2_DAI);
         address alice = makeAddr("alice");
         uint64 amount = 1e10; // 100 DAI in 1e10 units
-        deal(DAI, alice, uint256(amount) * 2 * UNIT);
-        vm.startPrank(alice);
-        (bool ok,) = DAI.call(abi.encodeWithSignature("approve(address,uint256)", address(pool), type(uint256).max));
-        require(ok);
-        pool.shield(POOL_DAI, amount * 2, 43, "");
-        vm.stopPrank();
+        _shieldDai(alice, amount * 2);
 
         (uint64 p, uint64 sh) = live.pools(V2_DAI);
         uint256 shareCount = uint256(amount) * (uint256(sh) + VIRTUAL_DAI) / (uint256(p) + VIRTUAL_DAI);
         assertFalse(live.stale(V2_DAI, shareCount, amount));
-        bytes32 body = keccak256("pool-v2 fork dai") & bytes32(~uint256(0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000));
+        bytes32 body = keccak256("pool-v2 fork dai")
+            & bytes32(~uint256(0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000));
 
         ShieldedPoolV2.Transaction memory t;
         t.root = pool.root();
@@ -147,9 +145,33 @@ contract V2DepositRouterForkTest is Test {
         assertEq(_dai(V2), v2Before + uint256(amount) * UNIT);
         assertEq(live.pendingIn(V2_DAI), pendingBefore + amount);
         assertEq(_dai(address(router)), 0);
-        (bool ok2, bytes memory a) = DAI.staticcall(abi.encodeWithSignature("allowance(address,address)", address(router), V2));
-        assertTrue(ok2);
-        assertEq(abi.decode(a, (uint256)), 0);
+        _assertNoDaiAllowance();
+
+        // The caller of reclaim is not the refund recipient.
+        uint256 refundBefore = _dai(alice);
+        vm.warp(block.timestamp + live.RECLAIM_AFTER() + 1);
+        live.reclaim(V2_DAI, shareCount, amount, body, alice);
+        assertEq(_dai(alice), refundBefore + uint256(amount) * UNIT);
+        assertEq(_dai(V2), v2Before);
+        assertEq(live.pendingIn(V2_DAI), pendingBefore);
+        assertEq(_dai(address(router)), 0);
+        assertEq(pool.held(POOL_DAI), amount);
+    }
+
+    function _shieldDai(address alice, uint64 units) internal {
+        deal(DAI, alice, uint256(units) * UNIT);
+        vm.startPrank(alice);
+        (bool ok,) = DAI.call(abi.encodeWithSignature("approve(address,uint256)", address(pool), type(uint256).max));
+        require(ok);
+        pool.shield(POOL_DAI, units, 43, "");
+        vm.stopPrank();
+    }
+
+    function _assertNoDaiAllowance() internal view {
+        (bool ok, bytes memory allowanceData) =
+            DAI.staticcall(abi.encodeWithSignature("allowance(address,address)", address(router), V2));
+        assertTrue(ok);
+        assertEq(abi.decode(allowanceData, (uint256)), 0);
     }
 
     function _dai(address who) internal view returns (uint256) {

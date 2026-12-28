@@ -111,11 +111,14 @@ The bridge relay guest's Bitcoin wire (`SPEC.md` §6.7; `cxfer-core/src/gate_rel
 
 All values below are constants in the scripts or constructor arguments; no contract keeps a privileged role. The Taxis gate scripts
 carry the gate program key (above); the seat gate's script pins its own values (item 2), the check key among them, and what it leaves
-unset (the header relay) stops it on a real chain. In every deploy script an optional environment variable that is set but
-does not parse stops the run; `POOL_V2_TACITBLOCKS` takes an address or `0x0` (no router). That address is taken on the deployer's
-word: the script checks that it has code and that the router read its `UNIT()`, so any contract with TacitBlocksV2's three calls
-passes, and the router is wired to it for good. Before a deployment is announced, `v2Router.v2()` is read back against the published
-TacitBlocksV2 address. The router is periphery: a correct one can be deployed beside a wrong one at any time.
+unset (the header relay) stops it on a real chain. A malformed environment variable stops the run even when the variable is optional.
+
+On Ethereum mainnet, `DeployPoolV2` requires an explicit `POOL_V2_TACITBLOCKS`. Set it to `0x0` to omit the router or to the
+pinned Starfish beta `TacitBlocksV2` address. The script checks the deployed code against `TACITBLOCKS_CODE_HASH` before
+deploying the router. On other chains, omitting the variable skips the router and the mainnet pins do not apply.
+On every chain, a nonzero destination must have code. The script verifies the router's pool, destination and `UNIT()`
+after deployment. Before announcing a deployment, check `v2Router.v2()` against the published destination when a router
+is present. Its destination is immutable.
 
 1. `script/DeployHeaderRelay.s.sol`: `BitcoinHeaderRelay` from raw checkpoint headers (CREATE3, salt `tacit.pool-v2.<tag>.header-relay`).
    `advanceTip` is permissionless and the relay counts as fed for three hours from deployment. A block the tip gains adds 30 minutes

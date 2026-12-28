@@ -412,10 +412,21 @@ stream pins and its pins JSON).
     region before anything runs, and `tools/bridge-gen2/prove.sh` runs the Ziren executor before the proof and proves nothing
     unless the guest commits the expected values. No batch planner is in this tree: whoever makes a relay batch holds its input
     under that region.
-  - The Ziren recursion key list (`vk_map.bin`, 42,017 shard shapes) has been tried on smoke inputs only (the two guests' small
-    witnesses and the batch of the two). A block whose execution gives a shard shape outside the list cannot be proven, and the lane
-    stops for good. Before funds: the shard shapes of hostile blocks (4 MB blocks, 24,000 inputs, deep tree witnesses, 255-input
-    transfers, 16-check burns, `0x6F` floods, resumed partial steps) are checked against the list, on a rented machine.
+  - The Ziren recursion key list (`vk_map.bin`, 42,017 shard shapes) was checked against the pinned guests' shard shapes on
+    hostile inputs (4 MB blocks, 24,000 inputs, deep tree witnesses, 255-input transfers, 16-check burns, `0x6F` floods,
+    resumed steps, large batches): 116 inputs, 108 executed (3,233 shards), 7 refused by the guest, 1 stopped before
+    finishing (its seeded variant ran). Every shard class and global proof shape is in the list, and each key that was derived
+    was found (162 of 162). This derives classes and keys without proving, and the recursion layers above the first were
+    tried there for the batch join only. A block whose execution left the list could not be proven, and the lane would stop
+    for good.
+  - Two hostile blocks were proved in full by both guests (commit `2c1c3ca4f`), each pair committing identical values, with
+    the key check on: one of 158M SP1 / 194M Ziren cycles (Ziren 44 shards, 134 GiB; SP1 114 GiB), and one of 375M / 309M,
+    the heaviest of the candidates run (Ziren 85 shards, 2 h 18 min on 128 cores, 252 GiB; SP1 about 94 min, 131 GiB). On
+    the heavier one both provers segfault with the default 2 MiB thread stack (Ziren both times; SP1 once in two), and a
+    debugger run shows a `rayon` worker overflowing it. With `RUST_MIN_STACK=67108864`, which the pipeline scripts set,
+    both completed. An operator needs a machine of that size for such a block, or the lane waits until one is found. Not
+    run: publishing or attesting a hostile block on a fork, the candidate that needs 2^20 live notes first, and several
+    hostile blocks in one batch.
   - The pool refuses a memo that is neither empty nor 1,152 bytes (`BadMemo`), which would revert a whole mint batch after its
     proofs are paid for. The mint guest takes each burn's memo whole, refuses any other length and hashes it itself
     (`gate_mint::verify_mint`, `POOL_MEMO_BYTES`), so no proof exists of a burn whose memo the pool refuses. The builders take
@@ -1071,6 +1082,11 @@ Run on this tree (Foundry 1.5.1; solc 0.8.39 for both, via-IR for `taxis/sol`):
   transactions, the largest 10,387,056 gas, 66,403,679 in all) and the four constants it prints are the ones in `DeployBridgeGateGen2.s.sol`.
   On an anvil without `--enable-tx-gas-limit` (Foundry 1.5.1's, as an outside review found) the script holds the cap with a block gas
   limit of that size.
+- The bridge round trip on commit `2c1c3ca4f` (an anvil fork of mainnet with a private signet), with real proofs from both
+  guests: ETH and USDT deposited, crossed out, minted as notes on Bitcoin, burned, attested and minted back, balances
+  reconciled. An early Bitcoin mint waits, an early `bridgeMint` reverts `UnknownBurnRoot`, a second reverts `AlreadyMinted`,
+  and a burn asking for more than it burned is refused by the operator. The only variant is the signet difficulty limit in
+  the header relay scripts and its pin. Not run: the same mint sent twice on the Bitcoin side, and a public chain.
 - The wallet's two exits on an anvil fork of Ethereum (chain id 1, block 26,709,901), by the wallet review, on an earlier commit of this
   line (`7c1066696`: the gate with its open list and no cap, `DualMode` with its canary), not on this head: 17 checks
   passed. `wallet.crossOut` through the production relay API and sender lands, the gate's record reads back as `BridgeGate` defines it, the

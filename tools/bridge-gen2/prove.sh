@@ -46,7 +46,7 @@ if [ $rc != 0 ] || ! grep -q '^EXEC_OK' exec.log || [ "$(sed -n 's/^PV_HEX //p' 
 fi
 if [ -z "${SHRINK_ONLY:-}" ]; then
   date -u +%FT%TZ > prove.start
-  VERIFY_VK=true /root/c/target-prove/release/prove_dump program.elf stdin.bin out > prove.log 2>&1
+  RUST_MIN_STACK=67108864 VERIFY_VK=true /root/c/target-prove/release/prove_dump program.elf stdin.bin out > prove.log 2>&1
   echo "PROVE_DUMP_EXIT $?" >> prove.log
   date -u +%FT%TZ > prove.end
   grep -q COMPRESS_OK prove.log || { echo "NO COMPRESS_OK"; tail -5 prove.log; exit 1; }

@@ -35,7 +35,7 @@ grep -q '^EXEC_OK' exec.log || die "no EXEC_OK in $D/exec.log"
 grep '^EXEC_OK' exec.log >&2
 
 say "$NAME: Ziren compress proof"
-timed ziren-prove prove.log env RUST_LOG=info VERIFY_VK=true "$ZIREN_BIN/prove_dump" program.elf stdin.bin out \
+timed ziren-prove prove.log env RUST_LOG=info RUST_MIN_STACK=67108864 VERIFY_VK=true "$ZIREN_BIN/prove_dump" program.elf stdin.bin out \
   || die "prove_dump failed (see $D/prove.log)"
 grep -q COMPRESS_OK prove.log || die "no COMPRESS_OK in $D/prove.log"
 grep COMPRESS_OK prove.log | tail -1 >&2

@@ -302,6 +302,10 @@ batch id `0xdc57b7a9d93d95016480e666284fa50acca510c8583ce6aed420bddd2757c327`, c
 
 The catalog and its root file are mirrored on IPFS: `vk_map.bin` at `Qmb9VfWmU7cAJZ71dmMDCVAj6QP8WAe87R43KkwdQpmFGb`,
 `vk_root.bin` at `QmYev816PS9XHdMs2zJ9KwzmsksY8AYyT8JejKec52RuYK`. The sha256 above is the pin; the CID is only a copy.
+The bridge's guests are proved with the same catalog, so their prover tree takes it in the same way.
+
+Run every prover with `RUST_MIN_STACK=67108864`. With the default 2 MiB thread stack, proofs of the heaviest Bitcoin blocks
+die with a segfault (`AUDIT-SCOPE.md`).
 
 The commands. The prover is the e4e7f03c tree with the catalog above put over the tree's own `crates/prover/vk_map.bin` (the tree
 carries an earlier catalog, sha256 `08e0b9be…609d`); it builds with the nightly its `rust-toolchain.toml` names, the zkmup 20260917
@@ -322,7 +326,7 @@ python3 -I tools/pool-v2/slow-batch/gen_input.py contracts/poolv2/test/fixtures/
 cp <the built guest ELF> program.elf
 
 # prove, shrink, read the key
-VERIFY_VK=true prove_dump program.elf stdin.bin out        # prints COMPRESS_OK; checks every recursion key against the catalog
+RUST_MIN_STACK=67108864 VERIFY_VK=true prove_dump program.elf stdin.bin out   # prints COMPRESS_OK; checks every recursion key against the catalog
 { printf '\x01\x00\x00\x00'; cat out/compressed.bin; } > out/proof.bin
 ZK_SHRINK_SKIP_PLAIN=1 RUST_MIN_STACK=67108864 zk_shrink out/proof.bin program.elf public_values.bin zk
 vk_print out/vk.bin                                        # bytes32 = the program key, hash_u32 = the digest words above

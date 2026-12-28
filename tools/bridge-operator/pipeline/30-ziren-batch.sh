@@ -64,7 +64,7 @@ open('public_values.bin', 'wb').write(struct.pack('<Q', len(raw)) + raw)" "$ID"
   echo "batch id 0x$ID" >&2
 
   say "batch: compress proof"
-  timed batch-prove prove.log env RUST_LOG=info VERIFY_VK=true "$ZIREN_BIN/prove_dump" program.elf stdin.bin out || die "prove_dump failed on the batch (see $B/prove.log)"
+  timed batch-prove prove.log env RUST_LOG=info RUST_MIN_STACK=67108864 VERIFY_VK=true "$ZIREN_BIN/prove_dump" program.elf stdin.bin out || die "prove_dump failed on the batch (see $B/prove.log)"
   grep -q COMPRESS_OK prove.log || die "no COMPRESS_OK in $B/prove.log"
   grep COMPRESS_OK prove.log | tail -1 >&2
   { printf '\x01\x00\x00\x00'; cat out/compressed.bin; } > out/proof.bin

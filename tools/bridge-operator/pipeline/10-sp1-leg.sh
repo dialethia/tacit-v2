@@ -57,7 +57,7 @@ grep '^EXECUTE' execute.txt >&2
 
 say "$NAME: SP1 proof and BLS12-381 Groth16 wrap"
 rm -rf out
-timed sp1-prove prove.log env RUST_LOG=${RUST_LOG:-info} "$SP1_HOST" groth16 "$ELF" "$ELF_SHA" "$STREAM" out --expect "$PV" || die "the SP1 prover failed (see $D/prove.log)"
+timed sp1-prove prove.log env RUST_LOG=${RUST_LOG:-info} RUST_MIN_STACK=67108864 "$SP1_HOST" groth16 "$ELF" "$ELF_SHA" "$STREAM" out --expect "$PV" || die "the SP1 prover failed (see $D/prove.log)"
 grep -q '^public values == --expect' prove.log || die "the proof's public values are not $PV"
 grep -q '^VERIFIED by the SDK' prove.log || die "the SDK did not verify the proof (see $D/prove.log)"
 grep '^PROVED groth16' prove.log | cut -c1-40 >&2

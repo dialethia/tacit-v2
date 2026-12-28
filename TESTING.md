@@ -3,7 +3,7 @@
 The alpha of the pool, the bridge and txBTC is being rehearsed in public before it deploys.
 This page records each rehearsal: what ran, on which chain, and what it cost.
 Every run uses the contracts, scripts, wallet and guest programs of this repository as they are.
-It is updated as runs land. Last update: 2026-12-27, 22:00 UTC.
+It is updated as runs land. Last update: 2026-12-28, 23:15 UTC.
 
 | Run | Chain | State |
 |---|---|---|
@@ -72,6 +72,24 @@ The gate and the operator refused what they must:
 
 A mint on Bitcoin counts once Bitcoin's median block time is two hours past the cross-out. The signet's blocks were stamped ahead to pass that wait.
 
+The round trip ran again on a later revision (28 December), with new proofs from both guests: ETH and USDT crossed out,
+minted, burned and minted back, and the balances reconciled. The only change for the test chain was the signet difficulty
+limit in the header relay.
+
+## 2b. The heaviest block
+
+A hostile Bitcoin block built to cost as much as possible to prove (375 million SP1 cycles, 309 million Ziren cycles) was
+proved by both guests, which committed identical values.
+
+| Prover | Time on 128 cores | Peak memory |
+|---|---|---|
+| Ziren | 2 h 18 min | 252 GiB |
+| SP1 | 1 h 34 min | 131 GiB |
+
+Both provers run with `RUST_MIN_STACK=67108864`, which the pipeline scripts set; the default thread stack is too small for
+a block this size. A second hostile block (194 million Ziren cycles) proved with 140 GB. Every shard class that 108 hostile
+inputs produced is in the pinned Ziren key list.
+
 ## 3. txBTC, a lethe from request to redemption
 
 A lethe is made, paid, issued and redeemed on public test networks: the contracts on Sepolia, the coin on Bitcoin signet.
@@ -113,11 +131,11 @@ A second lethe runs the same steps on the real statement with smaller file param
 
 | Step | State |
 |---|---|
-| Request, draw, files, share proofs, shares and vouches | running |
-| The lethe is listed, reserved and paid on signet | next |
-| The lethe's NFT is issued and wrapped into txBTC | next |
-| txBTC is unwrapped, the NFT burned, the gate program proved | next |
-| The shares are opened and the coin is spent on signet | next |
+| Request, draw, files, share proofs, shares and vouches | done |
+| The lethe is listed, reserved and paid on signet | done |
+| The lethe's NFT is issued, wrapped into txBTC and unwrapped | done |
+| The NFT is burned and the gate program proved | done |
+| The shares are opened and the coin is spent on signet | running |
 
 - Sepolia's block headers carry two fields that mainnet's do not yet. The draw contract read the epoch's randomness from such a header as it is.
 - Sepolia prices new contract state as the next fork does: the gate's creation used 62,820,774 gas there, against 9,077,830 on the mainnet fork of run 1.

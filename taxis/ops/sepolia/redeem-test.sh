@@ -632,9 +632,73 @@ s_open() {
   keep KEY_FILE_OF_LOCK "${files[0]}.key"
   echo "the lock's key is in ${files[0]}.key (mode $(stat -c %a "${files[0]}.key"), $(wc -c < "${files[0]}.key") bytes; never printed)"
 }
+# A wallet send is only a candidate. Match its inputs against the payment shown in
+# step 13, including the output index. Use one verbose reply for both facts.
+# Return 2 for a missing RPC reply or a transaction still waiting for a block.
+check_spend() {
+  local wallet=$1 txid funding payment reply fields conf height vout id
+  txid=$(val SPEND_TXID) && funding=$(val TXID) && payment=$(val PAYID) || return 1
+  [[ "$txid" =~ ^[0-9a-f]{64}$ && "$funding" =~ ^[0-9a-f]{64}$ && "$payment" =~ ^0x[0-9a-f]{64}$ ]] || return 1
+  reply=$($BITCOIN_CLI -rpcwallet="$wallet" gettransaction "$txid" false true) || return 2
+  fields=$(python3 -I -c '
+import json, sys
+tx = json.load(sys.stdin)
+decoded = tx["decoded"]
+if tx["txid"] != sys.argv[1] or decoded["txid"] != sys.argv[1]:
+    sys.exit("unexpected spend transaction")
+conf = tx["confirmations"]
+height = tx.get("blockheight", 0)
+if type(conf) is not int or conf < 0 or type(height) is not int or (conf and height <= 0):
+    sys.exit("conflicted spend or invalid confirmation data")
+if not isinstance(decoded["vin"], list):
+    sys.exit("invalid spend inputs")
+outputs = [i["vout"] for i in decoded["vin"] if i["txid"] == sys.argv[2]]
+if not outputs or any(type(n) is not int or not 0 <= n < 2**32 for n in outputs):
+    sys.exit("spend does not reference the funding transaction")
+print(conf, height, *outputs)
+' "$txid" "$funding" <<<"$reply") || return 1
+  # The parser emits decimal integers only.
+  set -- $fields
+  conf=$1; height=$2; shift 2
+  for vout in "$@"; do
+    id=$(pay_id "$funding" "$vout") || return 1
+    if [ "$id" = "$payment" ]; then
+      [ "$conf" -ge 1 ] || return 2
+      say "spend $txid confirmed in block $height ($conf confirmation(s)), input $funding:$vout"
+      return 0
+    fi
+  done
+  echo "spend $txid does not consume the payment shown to the gate" >&2
+  return 1
+}
+
+wait_spend() {
+  local i
+  for ((i = 0; i < 360; i++)); do
+    check_spend "$1" && return 0
+    [ "$?" = 2 ] || return 1
+    sleep 60
+  done
+  echo "could not confirm the lock's spend in six hours"
+  return 1
+}
+
 s_spend() {
-  local wallet cli out got dest txid i conf since
+  local wallet cli out got dest txid since loaded
   cli=$BITCOIN_CLI; wallet=rt-lock-$(val SEED | cut -c3-10)
+  [[ "$(val TXID)" =~ ^[0-9a-f]{64}$ && "$(val PAYID)" =~ ^0x[0-9a-f]{64}$ ]] || {
+    echo "missing or invalid payment record from steps 12 and 13" >&2; return 1
+  }
+  if have SPEND_TXID; then
+    # An interruption after unload can precede the step marker. The payer
+    # receives the sweep and can check it without reopening the lock wallet.
+    loaded=$($cli listwallets) || return 1
+    loaded=$(python3 -I -c 'import json,sys
+wallets=json.load(sys.stdin)
+if not isinstance(wallets,list): sys.exit(1)
+print(int(sys.argv[1] in wallets))' "$wallet" <<<"$loaded") || return 1
+    if [ "$loaded" = 0 ]; then wait_spend "$PAYER_WALLET"; return $?; fi
+  fi
   since=$(( $(val PAID_AT 2>/dev/null || date -u +%s) - 7200 ))
   out=$(KIND=tr BITCOIN_CLI="$cli" "$OPS/sepolia/signet-wallet.sh" "$(val KEY_FILE_OF_LOCK)" "$wallet" "$since" 2>&1) || { echo "$out"; return 1; }
   echo "$out"
@@ -649,16 +713,9 @@ s_spend() {
       echo "$out"; txid=$(awk '/^txid/{print $2}' <<<"$out")
     fi
     [[ "$txid" =~ ^[0-9a-f]{64}$ ]] || return 1
-    keep SPEND_TXID "$txid"
+    keep SPEND_TXID "$txid" || fail "could not save spend $txid; reconcile wallet history before restarting"
   fi
-  txid=$(val SPEND_TXID)
-  say "the lock's coin is spent in $txid: waiting for a block"
-  for ((i = 0; i < 360; i++)); do
-    conf=$($cli -rpcwallet="$wallet" gettransaction "$txid" | sed -n 's/^ *"confirmations": *\(-\{0,1\}[0-9]*\),.*/\1/p' | head -1)
-    [ "${conf:-0}" -ge 1 ] && { say "spend $txid has $conf confirmation(s), block $($cli -rpcwallet="$wallet" gettransaction "$txid" | sed -n 's/^ *"blockheight": *\([0-9]*\),.*/\1/p' | head -1)"; break; }
-    sleep 60
-  done
-  [ "${conf:-0}" -ge 1 ] || { echo "no block took the spend in six hours"; return 1; }
+  wait_spend "$wallet" || return 1
   $cli unloadwallet "$wallet" > /dev/null 2>&1 && echo "wallet $wallet unloaded (its folder holds the spent lock's key: delete it)"
 }
 
@@ -688,6 +745,11 @@ step 18-execute s_execute
 step 19-gate-proof s_gate_proof
 step 20-export s_export
 step 21-open s_open
+# A stop after the step marker but before DONE leaves only a read to repeat.
+if have 22-spend.done; then
+  STEP=22-spend
+  check_spend "$PAYER_WALLET" || fail "cannot reconfirm the saved spend against the funding output"
+fi
 step 22-spend s_spend
 pub_down
 keep DONE "ended well at $(now): lock $(val SEED), paid in $(val TXID), ERC-20 $(val ERC20), burned, opened, spent in $(val SPEND_TXID)"

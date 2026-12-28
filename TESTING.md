@@ -9,7 +9,7 @@ It is updated as runs land. Last update: 2026-12-28, 23:15 UTC.
 |---|---|---|
 | [1. The whole suite deployed in order](#1-the-whole-suite-deployed-in-order) | fork of Ethereum mainnet | done |
 | [2. A round trip through the bridge](#2-a-round-trip-through-the-bridge) | fork of Ethereum mainnet, private Bitcoin signet | done |
-| [3. txBTC, one full-size lethe](#3-txbtc-one-full-size-lethe) | Sepolia, Bitcoin signet | running |
+| [3. txBTC, one full-size lethe](#3-txbtc-one-full-size-lethe) | Sepolia, Bitcoin signet | redeemed with smaller files; full size not yet |
 
 Ethereum caps one transaction at 16,777,216 gas (EIP-7825). Every figure below is read from a receipt.
 
@@ -135,7 +135,8 @@ A second lethe runs the same steps on the real statement with smaller file param
 | The lethe is listed, reserved and paid on signet | done |
 | The lethe's NFT is issued, wrapped into txBTC and unwrapped | done |
 | The NFT is burned and the gate program proved | done |
-| The shares are opened and the coin is spent on signet | running |
+| The shares are opened and the coin is spent on signet | done |
 
+- The redemption spend is signet transaction `f7957c1c0c0530e5e9c8e854033e7f0df2c1c0b39b1d55e558c36d24a7765e01`, in block 337184.
 - Sepolia's block headers carry two fields that mainnet's do not yet. The draw contract read the epoch's randomness from such a header as it is.
 - Sepolia prices new contract state as the next fork does: the gate's creation used 62,820,774 gas there, against 9,077,830 on the mainnet fork of run 1.

@@ -136,7 +136,7 @@ library SlowModePins {
 ///           POOL_V2_DEPLOYER=0x… POOL_V2_DEV_VERIFIER=true forge script script/DeployPoolV2.s.sol --fork-url $SEPOLIA_RPC
 ///         The deploy adds --broadcast and the deployer's key (--private-key, or --account for a keystore). On Ethereum mainnet,
 ///         from contracts/poolv2, after `forge build` here and in taxis/sol:
-///           POOL_V2_DEPLOYER=<deployer> POOL_V2_NO_TAXIS=true POOL_V2_TACITBLOCKS=0x0000000000000C9e1D42cBD694a1DD3715e22D83 \
+///           POOL_V2_DEPLOYER=<deployer> POOL_V2_NO_TAXIS=true POOL_V2_TACITBLOCKS=0x000000000000001a8f86d612db457d7c0252a282 \
 ///             forge script script/DeployPoolV2.s.sol --rpc-url <rpc> --broadcast --account <keystore name> \
 ///             --offline --skip-simulation --gas-estimate-multiplier 105 --slow
 ///         The three gas flags are all needed (measured with forge 1.5.1 on a local node with chain id 1 and a block of
@@ -179,11 +179,11 @@ contract DeployPoolV2 is ZkStack {
     }
 
     /// Starfish V2's `TacitBlocksV2` on Ethereum, the one V2 a mainnet router may be built over, and the keccak256 of its
-    /// code (both read from mainnet at block 26,720,643; its `UNIT()` is 1e10, this pool's ETH unit). The router holds the
+    /// code (the beta chain; its code hash and unit read from mainnet on 2026-12-29; its `UNIT()` is 1e10, this pool's ETH unit). The router holds the
     /// address as an immutable and sends every deposit there, so on mainnet POOL_V2_TACITBLOCKS may only repeat it (or say
     /// 0x0: no router).
-    address internal constant TACITBLOCKS = 0x0000000000000C9e1D42cBD694a1DD3715e22D83;
-    bytes32 internal constant TACITBLOCKS_CODE_HASH = 0xe9972aa193310491b859e50e8cc2ff42a947a39761e67013fb39067eb5658482;
+    address internal constant TACITBLOCKS = 0x000000000000001a8f86d612db457d7c0252a282;
+    bytes32 internal constant TACITBLOCKS_CODE_HASH = 0xcc15fc0d55c8c41766c124b2b7f720bc633b604d25e2a286803156fdaa03b25a;
 
     /// Where the V2 pins are read from (virtual so a test can stand in a V2 of its own).
     function tacitBlocksPin() public view virtual returns (address) {

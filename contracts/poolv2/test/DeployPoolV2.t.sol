@@ -193,8 +193,8 @@ contract DeployPoolV2Test is Test {
     /// other address, however it is set. A test network takes any address.
     function test_mainnetTakesOnlyThePinnedV2Address() public {
         // the shipped pin: Starfish V2's TacitBlocksV2 on Ethereum and the keccak256 of its code
-        assertEq(script.tacitBlocksPin(), 0x0000000000000C9e1D42cBD694a1DD3715e22D83);
-        assertEq(script.tacitBlocksCodeHashPin(), 0xe9972aa193310491b859e50e8cc2ff42a947a39761e67013fb39067eb5658482);
+        assertEq(script.tacitBlocksPin(), 0x000000000000001a8f86d612db457d7c0252a282);
+        assertEq(script.tacitBlocksCodeHashPin(), 0xcc15fc0d55c8c41766c124b2b7f720bc633b604d25e2a286803156fdaa03b25a);
         address someV2 = makeAddr("some v2");
         string memory no = "on mainnet POOL_V2_TACITBLOCKS is 0x0 (no router) or the pinned TacitBlocksV2 (TACITBLOCKS)";
         vm.expectRevert(bytes(no));

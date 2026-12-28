@@ -4,7 +4,7 @@ Where every file of this repository was taken from. Assembled on 2026-12-28.
 
 | Part | Repository | Branch | Commit | Commit date | Files |
 |---|---|---|---|---|---|
-| the repository root except the folders below: the V2 pool, bridge, txBTC, guest programs, circuit, wallet and tools, at their own paths | the Tacit V2 line (not public) | `keep-bls` | `5dcb1551161e2f0abddfabb567e6d8598e040eb1` | 2026-12-28T15:24:48Z | 1021 |
+| the repository root except the folders below: the V2 pool, bridge, txBTC, guest programs, circuit, wallet and tools, at their own paths | the Tacit V2 line (not public) | `keep-bls` | `2c1c3ca4fcbe4ba7a3e817a5fe807c7b1876971b` | 2026-12-28T17:00:36Z | 1021 |
 | `starfish/contracts/starfish/`, `starfish/contracts/starfish-swapzap/`, `starfish/docs/REPRODUCE-BETA.md`, `starfish/docs/TACITBLOCKS-V2.md` | `https://github.com/z0r0z/tacit` | `main` | `34fe06b8b967b101cdbb4ade9ee92cbf72eeb663` | 2026-12-27T18:32:05Z | 515 |
 | the rest of `starfish/docs/`, `starfish/review/`, `starfish/ziren-review/`, `starfish/contracts/deployments/1.json` | `https://github.com/z0r0z/starfish-beta` | `main` | `acb3d7740525d673c5ebd867c7aa7659794ceb13` | 2026-12-19T21:50:34Z | 40 |
 | `tidepool/contracts/`, `tidepool/lib/`, `tidepool/variants/`, `tidepool/VERIFIED.md` | Sourcify: the verified sources of the deployed contracts (`https://sourcify.dev/server/v2/contract/1/<address>`, addresses in `tidepool/VERIFIED.md`) | n/a | n/a | read 2026-12-27T18:40:00Z | 14 |

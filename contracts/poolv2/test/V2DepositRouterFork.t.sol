@@ -19,13 +19,13 @@ interface ITacitBlocksV2Live {
     function reclaim(bytes32 asset, uint256 shareCount, uint256 amount, bytes32 body, address refund) external;
 }
 
-/// V2DepositRouter into the DEPLOYED Starfish V2 (mainnet 0x0000000000000C9e1D42cBD694a1DD3715e22D83) on a mainnet fork at
+/// V2DepositRouter into the DEPLOYED Starfish V2 (mainnet 0x000000000000001a8f86d612db457d7c0252a282) on a mainnet fork at
 /// the latest block: pool v2 (stub verifier: proofs are ShieldedPoolV2.t.sol's job) spends a note into V2.deposit with
 /// the refund named as a ShieldBoxes box; after RECLAIM_AFTER, V2.reclaim pays the box (the deposit was only pending in V2),
 /// and a second call, ShieldBoxes.complete, shields it back into pool v2. Skipped without MAINNET_RPC_URL:
 ///   MAINNET_RPC_URL=https://ethereum-rpc.publicnode.com forge test --match-contract V2DepositRouterFork -vv
 contract V2DepositRouterForkTest is Test {
-    address constant V2 = 0x0000000000000C9e1D42cBD694a1DD3715e22D83;
+    address constant V2 = 0x000000000000001a8f86d612db457d7c0252a282;
     bytes32 constant V2_ETH = bytes32(uint256(1));
     uint256 constant ETH = 0x3cba71e1114af183cdeacc6b8457a474d17529fd28704480ca799d0d03126f34; // v1's tETH id (deployments/1.json tethBitcoinId)
     uint256 constant UNIT = 1e10;
@@ -94,5 +94,67 @@ contract V2DepositRouterForkTest is Test {
         assertEq(units, AMOUNT);
         assertEq(pool.held(ETH), 2e6);
         assertEq(live.pendingIn(V2_ETH), pendingBefore);
+    }
+
+    address constant DAI = 0x6B175474E89094C44Da98b954EedeAC495271d0F;
+    bytes32 constant V2_DAI = bytes32(uint256(3));
+    uint256 constant POOL_DAI = 7;
+    uint256 constant VIRTUAL_DAI = 1e8; // TacitBlocksV2._virtual(DAI)
+
+    /// The same run for an ERC-20: the router approves the live chain, which pulls the exit, and nothing stays behind.
+    function test_poolV2Erc20NoteIntoLiveV2() public {
+        string memory rpc = vm.envOr("MAINNET_RPC_URL", string(""));
+        if (bytes(rpc).length == 0) {
+            vm.skip(true);
+            return;
+        }
+        vm.createSelectFork(rpc);
+        ITacitBlocksV2Live live = ITacitBlocksV2Live(V2);
+
+        ShieldedPoolV2.AssetConfig[] memory cfg = new ShieldedPoolV2.AssetConfig[](1);
+        cfg[0] = ShieldedPoolV2.AssetConfig(POOL_DAI, DAI, UNIT);
+        pool = new ShieldedPoolV2(
+            IPoolV2Verifier(address(new FlagVerifier())), IPoolV2Hasher(address(HasherStack.make())), cfg
+        );
+        router = new V2DepositRouter(pool, ITacitBlocksV2(V2));
+        assertEq(router.v2AssetOf(POOL_DAI), V2_DAI);
+        address alice = makeAddr("alice");
+        uint64 amount = 1e10; // 100 DAI in 1e10 units
+        deal(DAI, alice, uint256(amount) * 2 * UNIT);
+        vm.startPrank(alice);
+        (bool ok,) = DAI.call(abi.encodeWithSignature("approve(address,uint256)", address(pool), type(uint256).max));
+        require(ok);
+        pool.shield(POOL_DAI, amount * 2, 43, "");
+        vm.stopPrank();
+
+        (uint64 p, uint64 sh) = live.pools(V2_DAI);
+        uint256 shareCount = uint256(amount) * (uint256(sh) + VIRTUAL_DAI) / (uint256(p) + VIRTUAL_DAI);
+        assertFalse(live.stale(V2_DAI, shareCount, amount));
+        bytes32 body = keccak256("pool-v2 fork dai") & bytes32(~uint256(0xc0000000c0000000c0000000c0000000c0000000c0000000c0000000c0000000));
+
+        ShieldedPoolV2.Transaction memory t;
+        t.root = pool.root();
+        t.asset = POOL_DAI;
+        t.nf = [uint256(12), 0];
+        t.recipient = address(router);
+        t.caller = address(router);
+        t.exit = amount;
+        t.exitData = abi.encode(uint8(3), V2_DAI, shareCount, uint256(amount), body, alice);
+
+        uint256 v2Before = _dai(V2);
+        uint256 pendingBefore = live.pendingIn(V2_DAI);
+        router.run(t);
+        assertEq(_dai(V2), v2Before + uint256(amount) * UNIT);
+        assertEq(live.pendingIn(V2_DAI), pendingBefore + amount);
+        assertEq(_dai(address(router)), 0);
+        (bool ok2, bytes memory a) = DAI.staticcall(abi.encodeWithSignature("allowance(address,address)", address(router), V2));
+        assertTrue(ok2);
+        assertEq(abi.decode(a, (uint256)), 0);
+    }
+
+    function _dai(address who) internal view returns (uint256) {
+        (bool ok, bytes memory r) = DAI.staticcall(abi.encodeWithSignature("balanceOf(address)", who));
+        require(ok);
+        return abi.decode(r, (uint256));
     }
 }

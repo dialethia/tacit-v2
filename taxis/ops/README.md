@@ -59,7 +59,17 @@ then stops with `nonce too low` after its first transaction landed. Run it again
 and goes on.
 
 `lock-state.sh <seed>` prints everything the chain holds about a lock at any time: its state, makers, notes, vouches,
-output key, reservation and NFT.
+output key, reservation and NFT. For a drawn lock it also shows how many shares and vouches are in,
+their last allowed blocks and how many blocks remain after the reported Ethereum head. For example:
+
+```
+shares 1/2 by block 13600 (1 block left at block 13599)
+vouches 0/2 by block 17200 (3601 blocks left at block 13599)
+```
+
+The transaction must land by the indicated block. Once that block is mined an unfinished window shows
+as closed. A vouch window can outlast the share window; it cannot make up for a missing share.
+Run `bash taxis/ops/lock-state.test.sh` from the repository root for the offline checks.
 
 ## Seat holder (once)
 

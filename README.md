@@ -94,6 +94,24 @@ Without the circuit builds, Poseidon2 skips `perm3` and `perm4` and reports zero
 The wallet and relay suites depend on files from the Tacit web application, including `dapp/vendor/*.min.js` bundles and wallet modules alongside `dapp/pool-v2`.
 This repository omits those dependencies. The four checks above do not exercise the wallet end to end.
 
+#### Swap wallet checks
+
+From a clean checkout with Node.js 20 or newer, run:
+
+```sh
+node tools/pool-v2/test-swap-wallet.mjs
+node tools/pool-v2/test-swap-wallet.mjs --offline  # replay with the populated cache
+```
+
+The first command downloads missing inputs from [Tacit Classic](https://github.com/z0r0z/tacit/tree/1483cf6987e2731e52866541eac57065f75690a9).
+The [manifest](tools/pool-v2/swap-wallet-inputs.json) pins eight JavaScript files and two public deployment fixtures.
+The runner checks SHA-256 on every use, stages a temporary copy and leaves the checkout untouched.
+The cache is `$XDG_CACHE_HOME/tacit-swap-wallet` (default `~/.cache/tacit-swap-wallet`).
+Offline mode refuses missing files. For a digest mismatch, inspect the named cache entry before removing it and retrying online.
+
+Expect 32 checks from `pool-v2-wallet` and 32 cases from `exit-data`, including swap escrow and router checks.
+These are component tests with fixtures. They require no wallet or live chains and do not demonstrate a settled cross-chain swap or run the full wallet audit.
+
 #### Rust
 
 Use a current stable Rust toolchain for the [Rust tests](AUDIT-SCOPE.md#building). Some locked dependencies require Rust 2024 edition support. Cargo downloads missing dependencies on the first run.

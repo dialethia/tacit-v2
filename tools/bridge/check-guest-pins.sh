@@ -5,13 +5,19 @@
 # And the Ziren side, held to contracts/poolv2/test/fixtures/bridge-gen2/guests.json (the three Ziren guests: batch, relay, mint):
 # the two guest keys DeployBridgeGateGen2.s.sol pins (unset pins fail), the ELF hashes and program keys REPRODUCE.md records
 # for repro/ziren-guests-e4e7f03c.sh, that recipe's source tree pins, and the smoke statements' hashes.
-# Needs python3 (and git, for the tree hashes). Exit 0 only if every comparison holds.
+# Needs python3 (and git, for the tree hashes). Pass --strict to reject partial checks too.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-python3 -I - <<'PY'
-import hashlib, json, re, subprocess, sys
+python3 -I - "$@" <<'PY'
+import argparse, hashlib, json, re, subprocess, sys
+from pathlib import Path
 
+parser = argparse.ArgumentParser(prog="check-guest-pins.sh", allow_abbrev=False)
+parser.add_argument("--strict", action="store_true", help="fail on skipped or dirty guest trees")
+args = parser.parse_args()
 fail = 0
+skipped = 0
+dirty = set()
 def ok(name, got, want):
     global fail
     if got == want:
@@ -45,15 +51,47 @@ for g, N in (("relay", "RELAY"), ("mint", "MINT")):
     ok("repro/sp1-guests.sh %s sha256" % g, re.search(N + r"_SHA256=([0-9a-f]{64})", recipe).group(1), sha)
     ok("repro/sp1-guests.sh %s key" % g, re.search(N + r"_KEY=(0x[0-9a-f]{64})", recipe).group(1), key)
 
+def git(*args):
+    return subprocess.run(["git", "--no-optional-locks", *args], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+# A source archive can sit inside another checkout. Never use the enclosing HEAD.
+try:
+    root = Path(git("rev-parse", "--show-toplevel")).resolve()
+    head = git("rev-parse", "--verify", "HEAD") if root == Path.cwd() else None
+except (OSError, subprocess.CalledProcessError):
+    head = None
+
+
+def check_tree(path, expected, label):
+    global skipped
+    if not head:
+        skipped += 1
+        print("skip %s (no Git HEAD at repository root)" % label)
+        return
+    try:
+        tree = git("rev-parse", "--verify", head + ":" + path)
+    except (OSError, subprocess.CalledProcessError):
+        skipped += 1
+        print("skip %s (cannot read committed tree)" % label)
+        return
+    ok(label, tree, expected)
+    # Compare the pin even when the worktree is dirty. A mismatch takes precedence.
+    try:
+        changes = git("status", "--porcelain=v1", "--untracked-files=normal", "--", path)
+    except (OSError, subprocess.CalledProcessError):
+        sys.exit("FAIL cannot check working tree for " + path)
+    if changes:
+        dirty.add(path)
+
+
 tree = {"relay": "relay_src_tree", "mint": "mint_src_tree", "cxfer-core": "cxfer_core_src_tree"}
 for d, field in tree.items():
     want = {"relay": "RELAY_TREE", "mint": "MINT_TREE", "cxfer-core": "CXFER_TREE"}[d]
     ok("repro/sp1-guests.sh %s" % want, re.search(want + r"=([0-9a-f]{40})", recipe).group(1), pin[field])
-    try:
-        got = subprocess.run(["git", "rev-parse", "HEAD:contracts/sp1/pool-s/" + d], capture_output=True, text=True, check=True).stdout.strip()
-        ok("git tree contracts/sp1/pool-s/%s" % d, got, pin[field])
-    except Exception as e:  # not a git checkout: the recipe script checks the trees itself
-        print("skip git tree contracts/sp1/pool-s/%s (%s)" % (d, type(e).__name__))
+    path = "contracts/sp1/pool-s/" + d
+    check_tree(path, pin[field], "git tree " + path)
 
 tests = {
     "contracts/poolv2/test/BridgeGateRealProofs.t.sol": (r"relayKey = (0x[0-9a-f]{64});", r"mintKey = (0x[0-9a-f]{64});"),
@@ -133,11 +171,7 @@ ok("repro/ziren-guests-e4e7f03c.sh requires the elf_sha256 values of guests.json
 for want, d in (("RELAYZ_TREE", "contracts/ziren/pool-s/relay"), ("MINTZ_TREE", "contracts/ziren/pool-s/mint"),
                 ("BATCHZ_TREE", "contracts/ziren/pool-s/batch"), ("CXFER_TREE", "contracts/sp1/pool-s/cxfer-core")):
     m = re.search(r"^%s=([0-9a-f]{40})\b" % want, zrecipe, re.M)
-    try:
-        got = subprocess.run(["git", "rev-parse", "HEAD:" + d], capture_output=True, text=True, check=True).stdout.strip()
-        ok("repro/ziren-guests-e4e7f03c.sh %s = git tree %s" % (want, d), m and m.group(1), got)
-    except Exception as e:  # not a git checkout: the recipe script checks the trees itself
-        print("skip git tree %s (%s)" % (d, type(e).__name__))
+    check_tree(d, m and m.group(1), "repro/ziren-guests-e4e7f03c.sh %s = git tree %s" % (want, d))
 # REPRODUCE.md: the summary row of the Ziren bridge guests names each ELF hash (first 8 hex), and the table of section 4b has
 # one column a guest, with its full ELF sha256 and program key.
 summary = [l for l in rep.splitlines() if l.startswith("| bridge guest") and "`ziren-guests-e4e7f03c.sh`" in l]
@@ -166,6 +200,14 @@ for g in ("relay", "mint"):
         ok("guests.json %s public_values_sha256 = sha256 of %s" % (g, f),
            zg[g]["public_values_sha256"], hashlib.sha256(bytes.fromhex(read(f).strip().removeprefix("0x"))).hexdigest())
 
-print("ALL OK" if not fail else "MISMATCH")
-sys.exit(fail)
+for path in sorted(dirty):
+    print("dirty %s (checked HEAD only)" % path)
+if skipped or dirty:
+    print("PARTIAL: %d tree comparisons skipped, %d dirty guest directories" % (skipped, len(dirty)))
+if fail:
+    print("MISMATCH")
+    sys.exit(1)
+if skipped or dirty:
+    sys.exit(1 if args.strict else 0)
+print("ALL OK")
 PY

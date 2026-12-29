@@ -16,8 +16,23 @@ tools/bridge/check-verifier.sh                       # needs python3 and solc 0.
 | `drand_check.py` | Verifies the drand quicknet signature the seal names with the chain's own BLS12-381 precompiles, and the seal's beacon formula (below). Needs a Prague node: `anvil --hardfork prague --port 8599 --silent`. |
 | `constants_in.py` | Reports which key constants a Solidity file embeds (used to compare with the independently generated `SP1Verifier.sol` of gist 609d1b7c8afe479b5fda6ef7149ff6d9). |
 | `ceremony/` | The three public inputs with `SHA256SUMS`: `groth16_vk.bin`, its seal, `verifier_vks.bin`. |
-| `check-guest-pins.sh` | Holds every place the repo pins the two SP1 guests of `BridgeGate` (`pool_s_relay`, `pool_s_mint`) to `contracts/sp1/pool-s/elf-vkey-pin.json`: ELF hash and size, the source trees, the program keys in the deploy script, the tests and `repro/sp1-guests.sh`, the four smoke constants against `contracts/poolv2/smoke/`, the smoke public values against the guests' own, the `AUDIT-SCOPE.md` rows and `repro/REPRODUCE.md`. Needs python3 and git; prints `ALL OK`. |
+| `check-guest-pins.sh` | Holds every place the repo pins the two SP1 guests of `BridgeGate` (`pool_s_relay`, `pool_s_mint`) to `contracts/sp1/pool-s/elf-vkey-pin.json`: ELF hash and size, the source trees, the program keys in the deploy script, the tests and `repro/sp1-guests.sh`, the four smoke constants against `contracts/poolv2/smoke/`, the smoke public values against the guests' own, the `AUDIT-SCOPE.md` rows and `repro/REPRODUCE.md`. See the guest pin checks below. |
 | `pin-smoke.py` | Writes the four smoke files and the four smoke constants of `DeployBridgeGate.s.sol` from what `contracts/sp1/pool-s/bls-host/prove.sh` leaves in its `out/`. |
+
+## Guest pin checks
+
+Run `bash tools/bridge/check-guest-pins.sh --strict` from the repository root for automation.
+The script compares seven source tree pins against Git HEAD (the two recipes share
+`cxfer-core`). It also checks those directories for staged, unstaged and non-ignored
+untracked changes. Edits elsewhere do not affect the cleanliness check.
+
+- `ALL OK` means all comparisons passed and Git reports clean guest directories.
+- `PARTIAL` lists skipped tree comparisons and dirty directories. A source archive
+  has no HEAD, so all seven tree comparisons are skipped. Without `--strict`,
+  partial checks still exit zero when all available comparisons pass.
+- A pin mismatch fails in both modes, even with partial coverage.
+
+Run `python3 -B tools/bridge/test-guest-pins.py` in a Git checkout for offline regression tests.
 
 ## The numbers
 

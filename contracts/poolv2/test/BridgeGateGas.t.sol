@@ -65,7 +65,7 @@ contract GateGasTest is RelayBuilder {
         a.stood(IGateRelay(address(r)), matured, matured, 144, 900);
         uint256 g4 = g - gasleft();
         assertTrue(s && ok);
-        // the relay reads of the longest attestation: about 0.78 M gas measured, a small part of the 2^24 cap
+        // the relay reads of the longest attestation: about 0.38 M gas measured, a small part of the 2^24 cap
         assertLt(g1 + g2 + g3 + g4, 1_500_000);
         console2.log("maturedAnchor, 144 confirmations", g1);
         console2.log("stood, settled 143 back", g2);

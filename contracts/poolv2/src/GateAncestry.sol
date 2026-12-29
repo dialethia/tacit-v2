@@ -60,17 +60,16 @@ contract GateAncestry is IGateAncestry {
         return since != 0 && since <= notAfter;
     }
 
-    /// The relay's tip walked back `confirmations` parents. Reverts with `UnanchoredReflection` if the stored parent
-    /// links end first, or the walk ends below the relay's checkpoint.
+    /// The relay's tip walked back `confirmations` parents, found with one `ancestorAt` lookup. Reverts with
+    /// `UnanchoredReflection` if the tip's height is below `confirmations` or the walk ends below the relay's checkpoint.
     function maturedAnchor(IGateRelay relay, uint256 confirmations) external view returns (bytes32 matured) {
-        matured = relay.tip();
-        for (uint256 i; i < confirmations; ++i) {
-            if (matured == 0) revert UnanchoredReflection();
-            matured = relay.blockParent(matured);
-        }
-        // The relay keeps parent links for the ten blocks below its checkpoint, but they have no height and no date: a
-        // matured block must be one the relay has itself accepted, at or above its checkpoint.
-        if (matured == 0 || relay.blockHeight(matured) == 0) revert UnanchoredReflection();
+        bytes32 tip = relay.tip();
+        uint256 height = relay.blockHeight(tip);
+        if (height < confirmations) revert UnanchoredReflection();
+        // `ancestorAt` answers zero for a height below the relay's checkpoint, the ten ancestors it stores without a
+        // height among them: a matured block is always one the relay has itself accepted.
+        matured = relay.ancestorAt(tip, height - confirmations);
+        if (matured == 0) revert UnanchoredReflection();
     }
 
     /// The recovery state after one more walk of parents toward the target height, height(`lastReflected`) +

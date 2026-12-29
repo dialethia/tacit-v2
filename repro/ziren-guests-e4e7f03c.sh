@@ -98,10 +98,10 @@ ZIREN_TREE=c599c5259e43475072309422751c3c93ec195aaf    # e4e7f03c + zkm-lib iden
 EC_URL=https://github.com/ziren-patches/elliptic-curves; EC_REV=5eb7ea2e3d237d5f4bfc51d88d46e32ffb879765; EC_TREE=526cc5eb4bd376bd3bf0d21e7bd73d063728065f
 TK_URL=https://static.crates.io/crates/tiny-keccak/tiny-keccak-2.0.2.crate
 TK_SHA256=2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237; TK_TREE=d5a5b257e1dd5c658b3aa688ca4bc9f891d0dd90
-RELAYZ_TREE=0404eeb10d3b235358b93ca36a4b0b667798df92 # tree of contracts/ziren/pool-s/relay
-MINTZ_TREE=b2feccaa942430b4314db4c84f5ff96f9d77c07b # tree of contracts/ziren/pool-s/mint
+RELAYZ_TREE=794317a4ab5d41dc5c0b5c00fc7536dc85ceb002 # tree of contracts/ziren/pool-s/relay
+MINTZ_TREE=90910b019538428c41004de3ba1c9e04b331f280 # tree of contracts/ziren/pool-s/mint
 BATCHZ_TREE=b83174c6700235adb871737a091222a214b68f6e # tree of contracts/ziren/pool-s/batch
-CXFER_TREE=82788b3afa0c0f19ed9256efb952599400ecc133      # tree of contracts/sp1/pool-s/cxfer-core
+CXFER_TREE=7b195ec354ccb7d78be45610d38b5b10fec6cfda      # tree of contracts/sp1/pool-s/cxfer-core
 [ "$(id -u)" = 0 ] || { echo "needs root (chroot)"; exit 2; }
 
 mkdir -p "$W/dl"; cd "$W"

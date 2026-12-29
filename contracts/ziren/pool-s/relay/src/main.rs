@@ -6,7 +6,7 @@
 zkm_zkvm::entrypoint!(main);
 
 use cxfer_core::gate_relay::run_relay;
-use cxfer_core::gate_stream::GuestIo;
+use cxfer_core::gate_stream::{vec_from_hint, GuestIo};
 use zkm_zkvm::io;
 
 /// The Ziren-backed witness reader.
@@ -14,7 +14,7 @@ struct ZirenIo;
 
 impl GuestIo for ZirenIo {
     fn bytes(&mut self) -> Vec<u8> {
-        io::read::<Vec<u8>>()
+        vec_from_hint(io::read_vec())
     }
     fn u64(&mut self) -> u64 {
         io::read::<u64>()

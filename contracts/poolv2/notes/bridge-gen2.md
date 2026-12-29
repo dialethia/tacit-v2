@@ -165,8 +165,8 @@ transactions of at most 10,387,056 gas (cap 16,777,216) and the stream settled `
 
 | | Ziren program key |
 |---|---|
-| relay guest | `0x43312075151ec4b164b5caf748e7d47127d9743d15c377246300b38860524c76` |
-| mint guest | `0x322e563d0cbf92df67902d2e57a69b622f87c74359fca6ed2ce87d1c5ebe6e75` |
+| relay guest | `0x5b307e3543131a7d274ea1675e7e976a266c8e333ffa126c346c08485fd969b8` |
+| mint guest | `0x3260e0c372b53ae831c304894cb5444b15fb33c20d250a412a18e29970d18e45` |
 
 The generated stream imports the vendored base from the vendored folder (`../zk-stages-<tag>/src/zk/ZkStreamBase.sol`); after a re-pin of the
 pool's stages (`tools/pool-v2/vendor-zk-stages.sh`) run `tools/bridge-gen2/gen-streams.sh` again (it finds the folder and the pool's fixture
@@ -209,7 +209,7 @@ The cost of the second leg at verification time is hashing and a lookup. The cos
 
 It adds independence of the PROOF SYSTEMS: forging a statement needs a break of the Ziren hash-only stack AND a break of the
 BLS12-381 Groth16 wrap (or of the ceremony or of SP1). It does not add independence of the GUEST LOGIC: both guests call the
-same `cxfer_core::gate_relay::run_relay` and `gate_mint::run_mint` (the cxfer-core tree, `82788b3a...`, is the one the SP1 guests
+same `cxfer_core::gate_relay::run_relay` and `gate_mint::run_mint` (the cxfer-core tree, `7b195ec3...`, is the one the SP1 guests
 build), so a logic bug in that shared Rust accepts the same wrong statement under both proof systems.
 
 What the batch adds to what the hash leg trusts: the batch guest (`contracts/ziren/pool-s/batch/src/main.rs`), and Ziren's check of a
@@ -278,8 +278,8 @@ the tests (they run hermetically): that path was NOT exercised.
 
 ## Measurements: the Ziren guests, cycles, proofs
 
-Guests: the Ziren builds of `contracts/ziren/pool-s/{relay,mint,batch}` (source trees `0404eeb1...` relay, `b2feccaa...` mint and
-`b83174c6...` batch; relay and mint on `cxfer-core` tree `82788b3a...`), built by `repro/ziren-guests-e4e7f03c.sh` on z0r0z/Ziren
+Guests: the Ziren builds of `contracts/ziren/pool-s/{relay,mint,batch}` (source trees `794317a4...` relay, `90910b01...` mint and
+`b83174c6...` batch; relay and mint on `cxfer-core` tree `7b195ec3...`), built by `repro/ziren-guests-e4e7f03c.sh` on z0r0z/Ziren
 `e4e7f03c` (tree `11eff270...`) plus the zkm-lib identity patch (tree `c599c525...`), patched k256 and tiny-keccak, toolchain zkmup
 20260917, in a chroot at fixed paths; a second, independent full run of the script rebuilt all three to the same bytes. The prover and
 the verifier are the same runtime with the final key catalog `vk_map.bin` (sha256
@@ -288,13 +288,15 @@ those of `test/fixtures/bridge-gen2/guests.json`.
 
 | | relay | mint | batch |
 |---|---|---|---|
-| ELF sha256 (e4e7f03c build) | `e4235b62997b69f48b90edded72946c9ce8902918bf9d97eeb4f2caa3a506771` | `e7c65405ca9f265a36b6544f1bb65730aacd4768a7f09a33c566b30aa5fc0a26` | `9b3365b166037cd61c30f00ac4c63a5615d1b0e76628aaa3d4fad9fdce60263c` |
-| program key (`bytes32`) | `0x00866240ea547b12c725ae57bc8e7d4714fb2e87a570ddc9318059c460524c76` | `0x00645cac7a32fe4b7f3c8169757a69b625f0f8e8767f29bb56743e8e5ebe6e75` | `0x00e24a4fb4fd5b349470366e1033a7d1d7027ca483010b454aab8b45c263672a` |
-| `zkm_vk_digest` | [1127293045, 354337969, 1689635575, 1223152753, 668562493, 365131556, 1660990344, 1616006262] | [841897533, 213881567, 1737501998, 1470536546, 797427523, 1509730029, 753433884, 1589538421] | [1898260442, 1062653221, 235326914, 54164765, 940827940, 201600277, 358028939, 1113810730] |
+| ELF sha256 (e4e7f03c build) | `9d747b1c09e904da7b3795d390603bfdfed31277df0636db7d30b9a63661e401` | `703869f280aaeb2705b81879054a931856da4a4c0a33e0de0d9037253bbfd6f6` | `9b3365b166037cd61c30f00ac4c63a5615d1b0e76628aaa3d4fad9fdce60263c` |
+| program key (`bytes32`) | `0x00b660fc6b0c4c69f53a750b3de7e976a4cd91c66ffe849b1a3604245fd969b8` | `0x0064c1c187cad4eba18e18244ccb5444b2bf667843494290550c714cf0d18e45` | `0x00e24a4fb4fd5b349470366e1033a7d1d7027ca483010b454aab8b45c263672a` |
+| `zkm_vk_digest` | [1529904693, 1125325437, 659464551, 1585354602, 644648499, 1073353324, 879495240, 1608083896] | [845209795, 1924479720, 834864265, 1286947915, 368784322, 220531265, 706273945, 1892781637] | [1898260442, 1062653221, 235326914, 54164765, 940827940, 201600277, 358028939, 1113810730] |
 
-The two tables that follow are of the relay and mint guests as built on 2026-12-23, on that day's smoke witnesses. The pinned builds
-(2026-12-27) differ from those in the relay guest's cross-out fold and the mint guest's memo check, and three of the four accepted smoke
-witnesses differ with them; the figures give the scale, and this note records no count of the pinned builds.
+The executor table below is of the pinned builds (2026-12-29: `cxfer-core` with the witness-read, SHA-256 and txid speedups,
+`AUDIT-SCOPE.md`, "Guest speedups"). The proof table after it is of the relay and mint guests as built on 2026-12-23, on that
+day's smoke witnesses, and gives the scale only. The pinned builds' own smoke proofs (2026-12-29, one box of 61 cores by quota,
+the two run together): relay-rich 17 shards in 1,552 s on 48 threads (92 GB peak), mint-rich 7 shards in 766 s on 16 threads
+(41 GB peak).
 
 Executor only (no proving), the six smoke witnesses (`contracts/ziren/pool-s/streams/*.stream`, the four accepted ones byte-identical
 to the SP1 side's), counted in cycles; the committed bytes equal `streams/*.pv.hex`; the two refused (`noop`) witnesses abort with
@@ -302,10 +304,10 @@ exit 1. Counted on the e4e7f03c build.
 
 | witness | cycles | syscalls (what) |
 |---|---|---|
-| relay-trivial | 231,010 | 255 |
-| relay-rich | 44,920,046 | 128,152 (mostly secp256k1 point additions and doublings, SHA-256 and Keccak); 7.5 s |
-| mint-trivial | 200,644 | 684 |
-| mint-rich | 360,540 | 1,313 |
+| relay-trivial | 189,165 | 255 |
+| relay-rich | 44,326,786 | 128,156 (mostly secp256k1 point additions and doublings, SHA-256 and Keccak); 3.6 s |
+| mint-trivial | 178,036 | 685 |
+| mint-rich | 315,580 | 1,315 |
 | (reference) pool guest, n = 2 | 57,241,283 | |
 
 Real proofs, on one CPU-only machine (184.32 cores (cgroup), 251 GiB RAM, $0.596 per hour rented); `prove_dump` compress with `VERIFY_VK=true`, then `zk_shrink`

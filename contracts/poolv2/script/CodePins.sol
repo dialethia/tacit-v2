@@ -40,8 +40,8 @@ library CodePins {
     bytes32 internal constant BRIDGE_GATE = 0x82d15a65b1d3892bc37d278266069d2f78a7732c6da924cc57fc37d0c561a31f;
     /// src/BridgeDualVerifier.sol: BridgeDualVerifier, 6549 bytes of creation code
     bytes32 internal constant BRIDGE_DUAL_VERIFIER = 0xe835a0609a3e90837004dcda5add123685eb3be47a629a51a8820149d520e62e;
-    /// src/GateAncestry.sol: GateAncestry, 3821 bytes of creation code
-    bytes32 internal constant GATE_ANCESTRY = 0x7dee80ed2354134f159fc4f2f9729369502dffd621011e0b88af7650a5686c95;
+    /// src/GateAncestry.sol: GateAncestry, 3827 bytes of creation code
+    bytes32 internal constant GATE_ANCESTRY = 0xd777dcff8507791571926c3daaccfc91f1cf2521aaab6d5382bd86e366997215;
 
     /// Reverts on Ethereum mainnet unless `creationCode` is the pinned build's; on every other chain it holds nothing (a test
     /// chain takes the checkout's build, as the tests do).

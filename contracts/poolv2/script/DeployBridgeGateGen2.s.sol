@@ -21,8 +21,8 @@ import {CodePins} from "./CodePins.sol";
 library BridgeGen2Pins {
     address internal constant BATCH_STREAM_PIN = 0xcA3B16dd8DB08506860E979280806FeE382fBc9E;
     bytes32 internal constant BATCH_STREAM_CODEHASH_PIN = 0x1462ef1fe48141bc0bcccd4807b175acae616a5e9454ff04ecb5a41f6ef94b79;
-    bytes32 internal constant RELAY_ZIREN_KEY_PIN = 0x43312075151ec4b164b5caf748e7d47127d9743d15c377246300b38860524c76;
-    bytes32 internal constant MINT_ZIREN_KEY_PIN = 0x322e563d0cbf92df67902d2e57a69b622f87c74359fca6ed2ce87d1c5ebe6e75;
+    bytes32 internal constant RELAY_ZIREN_KEY_PIN = 0x5b307e3543131a7d274ea1675e7e976a266c8e333ffa126c346c08485fd969b8;
+    bytes32 internal constant MINT_ZIREN_KEY_PIN = 0x3260e0c372b53ae831c304894cb5444b15fb33c20d250a412a18e29970d18e45;
 }
 
 /// @notice Deploys the PRODUCTION BridgeGate, the second generation: the same BridgeGate code, its verifier a `BridgeDualVerifier`

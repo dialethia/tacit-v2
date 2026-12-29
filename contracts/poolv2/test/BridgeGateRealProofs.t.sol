@@ -180,8 +180,8 @@ contract BridgeGateRealProofsTest is Test {
     function setUp() public {
         shipped = new DeployBridgeGate();
         v = new BridgeSP1Verifier();
-        relayKey = 0x009e07a4163faeb5fb2917dbe6da3413729987ce1bc362aa35bf53e4cbe58358;
-        mintKey = 0x007b0448dabfdad40811a33d0e5fc1f856b100fc2b5bc0cc07f9ce2e7c4cafe4;
+        relayKey = 0x00b784edaabbb6406f41b01c1070c6d83af3862646f304618cbd7c9ea8012361;
+        mintKey = 0x009eaf5e953f903cfeec8527232f3e3f190c7a0ef7cb3a83a2bf2b78d80849be;
         rPv = shipped.relaySmokePublicValues();
         rProof = shipped.relaySmokeProof();
         mPv = shipped.mintSmokePublicValues();

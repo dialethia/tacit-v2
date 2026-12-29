@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Rebuild the V2 bridge guests for SP1 (pool S relay and mint, contracts/sp1/pool-s/{relay,mint}) byte for byte and check
 # their sha256 (and, with VKEY_HOST, their program keys) against the pins in contracts/sp1/pool-s/elf-vkey-pin.json:
-#   pool_s_relay  0ddbaec8...  (532,320 bytes)   program key 0x009e07a4...8358
-#   pool_s_mint   9287c4cd...  (243,744 bytes)   program key 0x007b0448...afe4
+#   pool_s_relay  f3d17148...  (541,816 bytes)   program key 0x00b784ed...2361
+#   pool_s_mint   2d1a16e2...  (251,456 bytes)   program key 0x009eaf5e...49be
 #
 #   sudo repro/sp1-guests.sh [WORK]          Linux x86_64, root (chroot), network; WORK default /var/tmp/sp1-guests
 #   env: SRC (git repo holding REV, default this checkout), REV (default HEAD), USERLAND (a root whose /usr and /etc are
@@ -40,13 +40,13 @@ TC_SHA256=99e68dd864dd7ee9688333346b428452c705d82a11098e51146389417e0c82c6
 CARGO_VER=1.93.0
 CARGO_URL=https://static.rust-lang.org/dist/cargo-$CARGO_VER-x86_64-unknown-linux-gnu.tar.xz
 CARGO_SHA256=c23de3ae709ff33eed5e4ae59d1f9bcd75fa4dbaa9fb92f7b06bfb534b8db880
-RELAY_TREE=ecd4f131fc0e7cd04b170c1181bc6c4e2ff63f95      # contracts/sp1/pool-s/relay
-MINT_TREE=53161cc692f94a6fbfe590fad1a4afec4f1ecd2b       # contracts/sp1/pool-s/mint
-CXFER_TREE=82788b3afa0c0f19ed9256efb952599400ecc133      # contracts/sp1/pool-s/cxfer-core
-RELAY_SHA256=0ddbaec8b7a2caa8710f50ec5504408cbe313f625d64b26ccb0174de8b359bff
-MINT_SHA256=9287c4cd6dae51656fc79250e58e7b7c33b3271b5ff503f3416456f2aba8c751
-RELAY_KEY=0x009e07a4163faeb5fb2917dbe6da3413729987ce1bc362aa35bf53e4cbe58358
-MINT_KEY=0x007b0448dabfdad40811a33d0e5fc1f856b100fc2b5bc0cc07f9ce2e7c4cafe4
+RELAY_TREE=600146ac3090c5a56d0779e46e5d5281839aa3fa      # contracts/sp1/pool-s/relay
+MINT_TREE=20a03e56c4e45c77d467da6ae27dd588e25c66cc       # contracts/sp1/pool-s/mint
+CXFER_TREE=7b195ec354ccb7d78be45610d38b5b10fec6cfda      # contracts/sp1/pool-s/cxfer-core
+RELAY_SHA256=f3d171482c176222b21fe9eff96a55484cab33d4f22da10e3fe49d6c4a1a0f2c
+MINT_SHA256=2d1a16e2ce4d0dfd9cd7c35f8890f997c264b67dd736a0b53efc7a784c149055
+RELAY_KEY=0x00b784edaabbb6406f41b01c1070c6d83af3862646f304618cbd7c9ea8012361
+MINT_KEY=0x009eaf5e953f903cfeec8527232f3e3f190c7a0ef7cb3a83a2bf2b78d80849be
 [ "$(id -u)" = 0 ] || { echo "needs root (chroot)"; exit 2; }
 
 mkdir -p "$W/dl"; cd "$W"

@@ -5,14 +5,14 @@
 zkm_zkvm::entrypoint!(main);
 
 use cxfer_core::gate_mint::run_mint;
-use cxfer_core::gate_stream::GuestIo;
+use cxfer_core::gate_stream::{vec_from_hint, GuestIo};
 use zkm_zkvm::io;
 
 struct ZirenIo;
 
 impl GuestIo for ZirenIo {
     fn bytes(&mut self) -> Vec<u8> {
-        io::read::<Vec<u8>>()
+        vec_from_hint(io::read_vec())
     }
     fn u64(&mut self) -> u64 {
         io::read::<u64>()

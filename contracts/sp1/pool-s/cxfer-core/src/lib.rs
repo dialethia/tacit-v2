@@ -32,6 +32,7 @@ pub mod gate_mint;
 pub mod gate_stream;
 pub mod gate_relay;
 pub mod gate_mirror;
+pub mod sha_lean;
 // `sigma` is a TEST-ONLY reference implementation of the cross-curve (secp256k1 and BabyJubJub) sigma verifier, kept
 // for its independent known-answer vectors. It is gated `#[cfg(test)]`, so no proving build contains it and it cannot
 // diverge from the verifier a proof commits to. That verifier is not part of this crate.

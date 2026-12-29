@@ -13,9 +13,9 @@ run inside unprivileged containers.
 | `garnish/pow.wasm` | `garnish-kernels.sh` | sha256 `5e5aa65c…88ef` | **reproduces**, byte for byte |
 | rebuilt kernels prove | `garnish-prove-check.sh` | `test/FastGarnish.t.sol` | **passes**: fresh packets for jobs 0..2, with 4 threads and with 1, 3/3 tests each |
 | garnish v2 verifier runtime | `garnish-runtime.sh` | keccak `0xa51445da…e685` | **reproduces**: `runtime.bin` == `smoke/garnish.bin` |
-| bridge guest `pool_s_relay` (SP1) | `sp1-guests.sh` | sha256 `0ddbaec8…9bff`, program key `0x009e07a4…8358` | **reproduces** (2026-12-27), byte for byte (532,320 bytes) |
-| bridge guest `pool_s_mint` (SP1) | `sp1-guests.sh` | sha256 `9287c4cd…c751`, program key `0x007b0448…afe4` | **reproduces** (2026-12-27), byte for byte (243,744 bytes) |
-| bridge guests `pool_s_relay_ziren`, `pool_s_mint_ziren`, `pool_s_batch_ziren` (Ziren, second generation) | `ziren-guests-e4e7f03c.sh` | sha256 `e4235b62…6771`, `e7c65405…0a26`, `9b3365b1…263c` (`test/fixtures/bridge-gen2/guests.json`) | **reproduces**: a second, independent full run of the script rebuilt all three to these hashes |
+| bridge guest `pool_s_relay` (SP1) | `sp1-guests.sh` | sha256 `f3d17148…0f2c`, program key `0x00b784ed…2361` | **reproduces** (2026-12-29), byte for byte (541,816 bytes) |
+| bridge guest `pool_s_mint` (SP1) | `sp1-guests.sh` | sha256 `2d1a16e2…9055`, program key `0x009eaf5e…49be` | **reproduces** (2026-12-29), byte for byte (251,456 bytes) |
+| bridge guests `pool_s_relay_ziren`, `pool_s_mint_ziren`, `pool_s_batch_ziren` (Ziren, second generation) | `ziren-guests-e4e7f03c.sh` | sha256 `9d747b1c…e401`, `703869f2…d6f6`, `9b3365b1…263c` (`test/fixtures/bridge-gen2/guests.json`) | **reproduces**: a second, independent full run of the script rebuilt all three to these hashes |
 | txBTC file-check program `taxis-filecheck` (SP1) | `taxis-guests.sh` | sha256 `e932852d…ca55`, program key `0x00431555…4b4b` | **reproduces** (2026-12-27), byte for byte (395,560 bytes) |
 | txBTC gate program `taxis-gate-mainnet` (SP1) | `taxis-guests.sh` (`taxis/gate/build-mainnet.sh` runs it) | `elf_sha256` and `vkey` of `taxis/gate/mainnet-pin.json` | **reproduces** (2026-12-27), byte for byte |
 | slow-mode pool guest (fri72) | `fri72-guest.sh` | **pinned and proven**: key `0x002d9103…75b3` (`slow-mode/guest-pin.json`) | ELF sha256 `6a07b22c…f8c1` (270,176 bytes), **reproduces**: built by the script on 2026-12-26 and twice more on a second machine on 2026-12-27, same bytes; **a real n = 3 batch is proved under it** (key `0x002d9103…75b3`, section 5) |
@@ -109,7 +109,7 @@ another toolchain build or another path gives other bytes and other keys. This s
 
 | input | where it comes from | check |
 |---|---|---|
-| guest sources | `git archive $REV contracts/sp1/pool-s/relay contracts/sp1/pool-s/mint contracts/sp1/pool-s/cxfer-core` (`SRC`/`REV` override; `REV` defaults to `HEAD`) | git trees `ecd4f131…`, `53161cc6…`, `82788b3a…` |
+| guest sources | `git archive $REV contracts/sp1/pool-s/relay contracts/sp1/pool-s/mint contracts/sp1/pool-s/cxfer-core` (`SRC`/`REV` override; `REV` defaults to `HEAD`) | git trees `600146ac…`, `20a03e56…`, `7b195ec3…` |
 | compiler | `succinctlabs/rust` release `succinct-1.93.0-64bit`, `rust-toolchain-x86_64-unknown-linux-gnu.tar.gz`: Succinct's rustc 1.93.0-dev, the toolchain `sp1up` 6.2.0 installs | sha256 `99e68dd8…82c6` (386,052,112 bytes) |
 | cargo | `static.rust-lang.org/dist/cargo-1.93.0-x86_64-unknown-linux-gnu.tar.xz` (the Succinct toolchain ships no cargo) | sha256 `c23de3ae…b880` |
 | crates | the guests' `Cargo.lock`, `--locked` | cargo's checksums for crates.io; the three `sp1-patches` git crates by locked commit |
@@ -131,21 +131,22 @@ environment. It makes no namespaces, so it also runs in unprivileged containers.
 `/proc/self/exe` is one fixed symlink, to the toolchain's `gcc-ld/ld.lld`: rustc links the build scripts and proc macros through that
 `rust-lld` wrapper, which stops without it (`lld-wrapper: could not get the path of the current executable`).
 
-**Status: both ELFs reproduce.** Both runs below (2026-12-27) used the same inputs and gave `pool_s_relay`
-`0ddbaec8b7a2caa8710f50ec5504408cbe313f625d64b26ccb0174de8b359bff` (532,320 bytes) and `pool_s_mint`
-`9287c4cd6dae51656fc79250e58e7b7c33b3271b5ff503f3416456f2aba8c751` (243,744 bytes):
+**Status: both ELFs reproduce.** Both runs below (2026-12-29) used the same inputs and gave `pool_s_relay`
+`f3d171482c176222b21fe9eff96a55484cab33d4f22da10e3fe49d6c4a1a0f2c` (541,816 bytes) and `pool_s_mint`
+`2d1a16e2ce4d0dfd9cd7c35f8890f997c264b67dd736a0b53efc7a784c149055` (251,456 bytes):
 
 | run | host | result |
 |---|---|---|
 | the script, cargo 1.93.0, in one work directory | Linux x86-64, Ubuntu 22.04 | same two files |
 | again, in a second work directory | same box | same two files |
+| the same sources built earlier the same day | another rented box | same two files |
 
 The fixed checkout path is part of the recipe: a checkout at another path, with the remaps changed to match, gives other bytes and other keys.
 
 The program keys are not derived by this script. They come from the project's SP1 port (`z0r0z/sp1`, branch `bls12-port`, commit
 `b3baaf10`): `contracts/sp1/pool-s/bls-host/prove.sh` builds `bls-host` against it, prints the key of each committed ELF with
-`bls-host vkey`, requires it to equal `elf-vkey-pin.json` (relay `0x009e07a4163faeb5fb2917dbe6da3413729987ce1bc362aa35bf53e4cbe58358`, mint
-`0x007b0448dabfdad40811a33d0e5fc1f856b100fc2b5bc0cc07f9ce2e7c4cafe4`) and then proves the two smoke witnesses (`PROVE=0` stops before the
+`bls-host vkey`, requires it to equal `elf-vkey-pin.json` (relay `0x00b784edaabbb6406f41b01c1070c6d83af3862646f304618cbd7c9ea8012361`, mint
+`0x009eaf5e953f903cfeec8527232f3e3f190c7a0ef7cb3a83a2bf2b78d80849be`) and then proves the two smoke witnesses (`PROVE=0` stops before the
 proofs). `sp1-guests.sh` takes the built `bls-host` as `VKEY_HOST` and checks the same two keys on the freshly built ELFs.
 `prove.sh` runs from a copy of the repo at `$W/tacit` (`W` defaults to `~/bridge-real`), clones the port to `$W/sp1` and leaves
 the host at `$W/target/release/pool-s-bls-host`: that file is `VKEY_HOST`. Its build needs cargo, Go, `protoc` and libclang
@@ -171,7 +172,7 @@ on the public base `9dad0989` gives other ELFs and other keys.
 
 | input | where it comes from | check |
 |---|---|---|
-| guest sources | `contracts/ziren/pool-s/relay`, `contracts/ziren/pool-s/mint`, `contracts/ziren/pool-s/batch` and `contracts/sp1/pool-s/cxfer-core` at `REV` (`SRC`/`REV` override; `REV` defaults to `HEAD`) | git trees `0404eeb1…`, `b2feccaa…`, `b83174c6…`, `82788b3a…` |
+| guest sources | `contracts/ziren/pool-s/relay`, `contracts/ziren/pool-s/mint`, `contracts/ziren/pool-s/batch` and `contracts/sp1/pool-s/cxfer-core` at `REV` (`SRC`/`REV` override; `REV` defaults to `HEAD`) | git trees `794317a4…`, `90910b01…`, `b83174c6…`, `7b195ec3…` |
 | toolchain | `ProjectZKM/toolchain` release `20260917`, `rust-toolchain-x86-64-unknown-linux-gnu-20260917.tar.xz` | sha256 `99415910…122f` |
 | runtime | z0r0z/Ziren `9dad0989` + `patches/ziren-9dad0989-production-e4e7f03c.patch` (= `e4e7f03c`), then `patches/ziren-9dad0989-zkm-lib-identity.patch` | git tree `11eff270…`, then `c599c525…` |
 | k256 | `ziren-patches/elliptic-curves` `5eb7ea2e` + `patches/elliptic-curves-5eb7ea2e-k256-identity.patch` | git tree `526cc5eb…` |
@@ -185,8 +186,8 @@ script prints the sha256 of the three ELFs and fails unless they equal the `elf_
 
 | | relay (`pool_s_relay_ziren`) | mint (`pool_s_mint_ziren`) | batch (`pool_s_batch_ziren`) |
 |---|---|---|---|
-| ELF sha256 | `e4235b62997b69f48b90edded72946c9ce8902918bf9d97eeb4f2caa3a506771` | `e7c65405ca9f265a36b6544f1bb65730aacd4768a7f09a33c566b30aa5fc0a26` | `9b3365b166037cd61c30f00ac4c63a5615d1b0e76628aaa3d4fad9fdce60263c` |
-| program key | `0x00866240ea547b12c725ae57bc8e7d4714fb2e87a570ddc9318059c460524c76` | `0x00645cac7a32fe4b7f3c8169757a69b625f0f8e8767f29bb56743e8e5ebe6e75` | `0x00e24a4fb4fd5b349470366e1033a7d1d7027ca483010b454aab8b45c263672a` |
+| ELF sha256 | `9d747b1c09e904da7b3795d390603bfdfed31277df0636db7d30b9a63661e401` | `703869f280aaeb2705b81879054a931856da4a4c0a33e0de0d9037253bbfd6f6` | `9b3365b166037cd61c30f00ac4c63a5615d1b0e76628aaa3d4fad9fdce60263c` |
+| program key | `0x00b660fc6b0c4c69f53a750b3de7e976a4cd91c66ffe849b1a3604245fd969b8` | `0x0064c1c187cad4eba18e18244ccb5444b2bf667843494290550c714cf0d18e45` | `0x00e24a4fb4fd5b349470366e1033a7d1d7027ca483010b454aab8b45c263672a` |
 
 A second, independent full run of the script rebuilt all three ELFs to the hashes above. As soon as an ELF is built the script also
 reads its symbol table (`symcheck`): the ELF must not link zkm-lib's secp256k1 GLV multi-scalar multiplication
@@ -195,11 +196,11 @@ table names no zkm-lib function, fails, and the build refuses a guest manifest t
 `repro/ziren-guests-e4e7f03c.sh --symbols ELF...` runs that check alone (python3; no root, no build).
 
 The script checks the ELF bytes only: it does not derive the program keys. `repro/vkey` does not either: it sets an ELF up with
-zkm-sdk `c7e7058` and prints another key than the e4e7f03c runtime's (for these three ELFs `0x00121958…4280`, `0x008b7dc6…49e2`
-and `0x00d5b8f7…6cd7`). `vk_setup_print` (section 5) prints the keys of the table above from the ELFs alone, with no proof; it
-did on 2026-12-27, from ELFs rebuilt on a second machine. The keys and the `zkm_vk_digest` values are the ones
-recorded in `guests.json` (`tools/bridge-gen2/gen-streams.sh` writes it from each guest's `vk_print` output), which
+zkm-sdk `c7e7058` and prints another key than the e4e7f03c runtime's. The keys and `zkm_vk_digest` values of the table above are
+those `vk_print` reads from the verifying keys of the smoke proofs of 2026-12-29 (the batch guest's is unchanged by that re-key),
+and are recorded in `guests.json` (`tools/bridge-gen2/gen-streams.sh` writes it from each guest's `vk_print` output), which
 `test/slow/BridgeGen2RealGuests.t.sol` reads (measurements and the proving runs: `contracts/poolv2/notes/bridge-gen2.md`).
+`vk_setup_print` (section 5), which prints a key from an ELF alone, was not run again on the new relay and mint ELFs.
 `tools/bridge/check-guest-pins.sh` holds the Ziren side to `guests.json`: the two guest keys `script/DeployBridgeGateGen2.s.sol` pins,
 this script's source tree pins, the Ziren row of the first table, the table above and the two smoke statements' hashes.
 

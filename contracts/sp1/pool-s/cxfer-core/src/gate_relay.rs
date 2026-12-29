@@ -493,7 +493,7 @@ pub fn run_relay<I: GuestIo>(io: &mut I) -> Vec<u8> {
         // BIP141 witness commitment: Tacit envelopes live in the Taproot WITNESS, which the txid merkle root does not
         // commit. A present commitment that does not match is tampering (hard reject).
         let tx_refs: Vec<&[u8]> = txs.iter().map(|t| t.as_slice()).collect();
-        let witness_committed = match bitcoin::verify_witness_commitment(&tx_refs) {
+        let witness_committed = match bitcoin::verify_witness_commitment_with_txids(&tx_refs, &txids) {
             Some(true) => true,
             Some(false) => panic!("block witness commitment mismatch (tampered witnesses)"),
             None => false, // non-segwit block: no commitment, hence no witness envelopes to fold
@@ -508,9 +508,10 @@ pub fn run_relay<I: GuestIo>(io: &mut I) -> Vec<u8> {
 
         let first_tx = resumed.map_or(0, |c| c.tx);
         assert!(first_tx < n_tx, "cursor is outside the block");
+        let mut inputs = Vec::new(); // one buffer for the block's transactions
         'txs: for ti in first_tx..n_tx {
             let tx = &txs[ti as usize];
-            let inputs = bitcoin::extract_inputs(tx).expect("tx inputs");
+            bitcoin::extract_inputs_into(tx, &mut inputs).expect("tx inputs");
             let n_in = u32::try_from(inputs.len()).expect("input count");
             let (mut spent, first_vin) = match resumed {
                 Some(c) if ti == c.tx => (read_tx_spends(io, &c), c.vin),

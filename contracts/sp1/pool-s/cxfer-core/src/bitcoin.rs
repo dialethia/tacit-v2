@@ -15,9 +15,33 @@ pub fn be_bytes_lte(a: &[u8; 32], b: &[u8; 32]) -> bool {
 }
 
 pub fn double_sha256(data: &[u8]) -> [u8; 32] {
-    let first = Sha256::digest(data);
-    let second = Sha256::digest(&first);
-    second.into()
+    #[cfg(all(target_os = "zkvm", any(target_arch = "riscv64", target_arch = "mips")))]
+    return crate::sha_lean::double_sha256(&[data]);
+    #[cfg(not(all(target_os = "zkvm", any(target_arch = "riscv64", target_arch = "mips"))))]
+    {
+        let first = Sha256::digest(data);
+        let second = Sha256::digest(&first);
+        second.into()
+    }
+}
+
+/// [`double_sha256`] of the parts in order, without joining them into one buffer first.
+pub fn double_sha256_parts(parts: &[&[u8]]) -> [u8; 32] {
+    #[cfg(all(target_os = "zkvm", any(target_arch = "riscv64", target_arch = "mips")))]
+    return crate::sha_lean::double_sha256(parts);
+    #[cfg(not(all(target_os = "zkvm", any(target_arch = "riscv64", target_arch = "mips"))))]
+    {
+        let mut first = Sha256::new();
+        for part in parts {
+            first.update(part);
+        }
+        Sha256::digest(&first.finalize()).into()
+    }
+}
+
+/// Whether the serialization carries the BIP-144 marker and flag. Without them the txid is the hash of the bytes as they are.
+fn has_witness_marker(tx_data: &[u8]) -> bool {
+    tx_data.len() > 5 && tx_data[4] == 0x00 && tx_data[5] == 0x01
 }
 
 // Total (never panics): returns None on a malformed/truncated tx instead of slice/varint panics, so
@@ -78,7 +102,7 @@ pub fn compute_txid(tx_data: &[u8]) -> Option<[u8; 32]> {
     {
         return None;
     }
-    let is_segwit = tx_data.len() > 5 && tx_data[4] == 0x00 && tx_data[5] == 0x01;
+    let is_segwit = has_witness_marker(tx_data);
     if !is_segwit {
         return Some(double_sha256(tx_data));
     }
@@ -122,18 +146,16 @@ pub fn compute_txid(tx_data: &[u8]) -> Option<[u8; 32]> {
     if outputs_end > tx_data.len() || pos.checked_add(4)? != tx_data.len() { return None; }
     let locktime = &tx_data[pos..pos + 4];
 
-    let mut stripped = Vec::with_capacity(version.len() + (outputs_end - inputs_start) + 4);
-    stripped.extend_from_slice(version);
-    stripped.extend_from_slice(&tx_data[inputs_start..outputs_end]);
-    stripped.extend_from_slice(locktime);
+    // The stripped serialization is these three slices in order; it is hashed where it lies.
+    let stripped = [version, &tx_data[inputs_start..outputs_end], locktime];
     // The 64-byte anti-merkle-collision check applies to the STRIPPED
     // serialization (the bytes the txid is hashed over). The stripped form was just walked from a real segwit
     // tx, so it is well-formed by construction — admit it iff it parses (a genuine segwit tx with a 64-byte
     // stripped form flows; the belt-and-suspenders parse still rejects a degenerate collision-shaped form).
-    if stripped.len() == 64 && !nonwitness_tx_exact_len(&stripped) {
+    if stripped.iter().map(|p| p.len()).sum::<usize>() == 64 && !nonwitness_tx_exact_len(&stripped.concat()) {
         return None;
     }
-    Some(double_sha256(&stripped))
+    Some(double_sha256_parts(&stripped))
 }
 
 /// True iff `tx_data` is a coinbase: exactly one input whose prevout is the null outpoint (txid = 32 zero
@@ -2179,6 +2201,17 @@ pub fn verify_tx_in_block(header: &[u8], tx_data: &[u8], tx_index: u32, txids: &
 ///                 censor a SegWit block's Taproot events while still advancing the digest);
 ///   None        — no commitment output at all (a genuinely non-segwit block: no witness envelopes).
 pub fn verify_witness_commitment(txs: &[&[u8]]) -> Option<bool> {
+    witness_commitment(txs, None)
+}
+
+/// [`verify_witness_commitment`] for a caller that has each tx's txid already (`txids[i]` MUST be
+/// `compute_txid(txs[i])`): the wtxid of a tx serialized without a witness IS its txid, so it is not hashed again.
+pub fn verify_witness_commitment_with_txids(txs: &[&[u8]], txids: &[[u8; 32]]) -> Option<bool> {
+    assert_eq!(txs.len(), txids.len(), "one txid per tx");
+    witness_commitment(txs, Some(txids))
+}
+
+fn witness_commitment(txs: &[&[u8]], txids: Option<&[[u8; 32]]>) -> Option<bool> {
     let coinbase = *txs.first()?;
     // The commitment lives in the coinbase OUTPUTS, which are txid-committed (the merkle check already
     // bound them) and thus serialization-INDEPENDENT. Detect it without trusting the SegWit marker/flag,
@@ -2201,8 +2234,11 @@ pub fn verify_witness_commitment(txs: &[&[u8]]) -> Option<bool> {
     }
     let mut wtxids: Vec<[u8; 32]> = Vec::with_capacity(txs.len());
     wtxids.push([0u8; 32]); // coinbase wtxid := 0 (BIP141)
-    for &t in txs.iter().skip(1) {
-        wtxids.push(double_sha256(t));
+    for (i, &t) in txs.iter().enumerate().skip(1) {
+        wtxids.push(match txids {
+            Some(ids) if !has_witness_marker(t) => ids[i],
+            _ => double_sha256(t),
+        });
     }
     let witness_root = match compute_merkle_root_checked(&wtxids) {
         Some(r) => r,
@@ -2385,6 +2421,15 @@ pub fn verify_header_chain(headers: &[&[u8]]) -> Option<[u8; 32]> {
 /// (the UTXO model: a tx's vin are the prior pool outputs it spends). Returns None on a
 /// malformed tx.
 pub fn extract_inputs(tx_data: &[u8]) -> Option<Vec<([u8; 32], u32)>> {
+    let mut inputs = Vec::new();
+    extract_inputs_into(tx_data, &mut inputs)?;
+    Some(inputs)
+}
+
+/// [`extract_inputs`] into a buffer the caller reuses across transactions. The buffer is cleared first; on `None` its
+/// contents mean nothing.
+pub fn extract_inputs_into(tx_data: &[u8], inputs: &mut Vec<([u8; 32], u32)>) -> Option<()> {
+    inputs.clear();
     if tx_data.len() < 5 {
         return None;
     }
@@ -2404,9 +2449,8 @@ pub fn extract_inputs(tx_data: &[u8]) -> Option<Vec<([u8; 32], u32)>> {
         return None;
     }
     pos = pos.checked_add(vi_len)?;
-    // Vec::new (not with_capacity(input_count)): input_count is an attacker-supplied varint, so
-    // with_capacity could panic on a runaway count before the loop even bounds-checks it.
-    let mut inputs = Vec::new();
+    // Nothing is reserved from input_count: it is an attacker-supplied varint, so reserving it could panic on a
+    // runaway count before the loop even bounds-checks it.
     for _ in 0..input_count {
         let outpoint_end = pos.checked_add(36)?;
         if outpoint_end > tx_data.len() {
@@ -2420,7 +2464,7 @@ pub fn extract_inputs(tx_data: &[u8]) -> Option<Vec<([u8; 32], u32)>> {
         let (script_len, vi_len2) = read_varint(tx_data, pos)?;
         pos = pos.checked_add(vi_len2)?.checked_add(script_len)?.checked_add(4)?; // input script + sequence(4)
     }
-    Some(inputs)
+    Some(())
 }
 
 /// Parse a confirmed tx's outputs as `(value_sats, scriptPubKey)`. Mirrors the output walk in

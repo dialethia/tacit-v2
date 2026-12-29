@@ -40,6 +40,10 @@ Nothing was edited but the one value set on the day: the header relay's address 
 
 ## 2. A round trip through the bridge
 
+Sections 2 and 2b were run on the builds before 30 December. The bridge's guest programs and `GateAncestry` have changed
+since, to the same public values and the same accept and reject. The new build passes both forge suites, and new proofs
+from both guests verify against its keys; the round trip and the heaviest blocks have not been run again on it.
+
 ETH and USDT left the pool for Bitcoin and came back, through the wallet's own code (`dapp/pool-v2/wallet.js`, `btc-envelopes.js`) and the gate of this build.
 The Ethereum side was a fork of mainnet with the pool deployed by `DeployPoolV2`. The Bitcoin side was a private signet (Bitcoin Core 28.1) that the header relay followed.
 The operator's side ran `tools/bridge-operator` and its pipeline with the pinned guest programs.

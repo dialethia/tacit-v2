@@ -20,6 +20,18 @@ pub enum Item {
     U8(u8),
 }
 
+/// The value of one `Vec<u8>` witness item from its raw hint bytes, without deserializing it byte by byte: exactly what
+/// `io::read::<Vec<u8>>()` (bincode 1.3 `deserialize`) gives for the same hint. The hint is a u64 LE length followed by
+/// the bytes; bytes past that length are ignored, and a hint shorter than it says (or shorter than 8 bytes) aborts.
+pub fn vec_from_hint(mut hint: Vec<u8>) -> Vec<u8> {
+    let prefix: [u8; 8] = hint.get(..8).expect("witness hint has no length prefix").try_into().unwrap();
+    let n = u64::from_le_bytes(prefix);
+    assert!(n <= (hint.len() - 8) as u64, "witness hint is shorter than its length prefix");
+    hint.drain(..8);
+    hint.truncate(n as usize);
+    hint
+}
+
 /// What a guest needs from its environment. Implemented by the SP1 reader (guest) and by [`StreamReader`] (native).
 pub trait GuestIo {
     fn bytes(&mut self) -> Vec<u8>;

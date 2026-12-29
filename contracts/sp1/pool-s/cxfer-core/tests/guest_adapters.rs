@@ -16,6 +16,7 @@ pub mod io {
     impl Readable for u32 { fn get() -> Self { 0 } }
     impl Readable for u8 { fn get() -> Self { 0 } }
     pub fn read<T: Readable>() -> T { T::get() }
+    pub fn read_vec() -> Vec<u8> { Vec::new() }
     pub fn commit_slice(_: &[u8]) {}
 }
 "#;

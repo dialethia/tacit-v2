@@ -111,8 +111,8 @@ contract BridgeGateRealPinsForkTest is Test {
         BridgeGate g = BridgeGate(payable(gate));
         assertEq(address(g.POOL()), address(pool));
         assertEq(address(g.PROOF_VERIFIER()), address(verifier));
-        assertEq(g.RELAY_VKEY(), 0x009e07a4163faeb5fb2917dbe6da3413729987ce1bc362aa35bf53e4cbe58358, "the shipped relay program key");
-        assertEq(g.MINT_VKEY(), 0x007b0448dabfdad40811a33d0e5fc1f856b100fc2b5bc0cc07f9ce2e7c4cafe4, "the shipped mint program key");
+        assertEq(g.RELAY_VKEY(), 0x00b784edaabbb6406f41b01c1070c6d83af3862646f304618cbd7c9ea8012361, "the shipped relay program key");
+        assertEq(g.MINT_VKEY(), 0x009eaf5e953f903cfeec8527232f3e3f190c7a0ef7cb3a83a2bf2b78d80849be, "the shipped mint program key");
         assertEq(address(g.HEADER_RELAY()), address(relay));
         assertEq(g.lastReflectionBlockHash(), relay.at(3));
         assertEq(g.CHAIN_BINDING(), keccak256(abi.encodePacked(block.chainid, gate)));

@@ -1,14 +1,14 @@
 # Sources
 
-Where every file of this repository was taken from. Assembled on 2026-12-28.
+Where every file of this repository was taken from. Assembled on 2026-12-29.
 
 | Part | Repository | Branch | Commit | Commit date | Files |
 |---|---|---|---|---|---|
-| the repository root except the folders below: the V2 pool, bridge, txBTC, guest programs, circuit, wallet and tools, at their own paths | the Tacit V2 line (not public) | `keep-bls` | `95aece3a87b3f85ad2586621e16b3f4b55029e7f` | 2026-12-28T23:09:37Z | 1021 |
+| the repository root except the folders below: the V2 pool, bridge, txBTC, guest programs, circuit, wallet and tools, at their own paths | the Tacit V2 line (not public) | `keep-bls` | `de2e03cccd0b12f07618921e192c0045c3847f2c` | 2026-12-29T01:02:41Z | 1021 |
 | `starfish/contracts/starfish/`, `starfish/contracts/starfish-swapzap/`, `starfish/docs/REPRODUCE-BETA.md`, `starfish/docs/TACITBLOCKS-V2.md` | `https://github.com/z0r0z/tacit` | `main` | `34fe06b8b967b101cdbb4ade9ee92cbf72eeb663` | 2026-12-27T18:32:05Z | 515 |
 | the rest of `starfish/docs/`, `starfish/review/`, `starfish/ziren-review/`, `starfish/contracts/deployments/1.json` | `https://github.com/z0r0z/starfish-beta` | `main` | `acb3d7740525d673c5ebd867c7aa7659794ceb13` | 2026-12-19T21:50:34Z | 40 |
 | `tidepool/contracts/`, `tidepool/lib/`, `tidepool/variants/`, `tidepool/VERIFIED.md` | Sourcify: the verified sources of the deployed contracts (`https://sourcify.dev/server/v2/contract/1/<address>`, addresses in `tidepool/VERIFIED.md`) | n/a | n/a | read 2026-12-27T18:40:00Z | 14 |
-| `.gitignore`, `README.md`, `SOURCES.md`, `TESTING.md`, `starfish/README.md`, `tidepool/README.md`, `whitepaper/README.md`, `whitepaper/tacit-v2.md`, `whitepaper/tacit-v2.pdf`, `whitepaper/tex/figures/fig-architecture.tex`, `whitepaper/tex/figures/fig-locksteps.tex`, `whitepaper/tex/figures/fig-making.tex`, `whitepaper/tex/figures/fig-modes.tex`, `whitepaper/tex/figures/fig-outback.tex`, `whitepaper/tex/figures/fig-reflection.tex`, `whitepaper/tex/figures/fig-seat.tex`, `whitepaper/tex/figures/fig-stream.tex`, `whitepaper/tex/figures/fig-swap.tex`, `whitepaper/tex/figures/fig-txbtc.tex`, `whitepaper/tex/tacit-v2.tex` | written for this repository | n/a | n/a | 2026-12-28 | 20 |
+| `.gitignore`, `README.md`, `SOURCES.md`, `TESTING.md`, `starfish/README.md`, `tidepool/README.md`, `whitepaper/README.md`, `whitepaper/tacit-v2.md`, `whitepaper/tacit-v2.pdf`, `whitepaper/tex/figures/fig-architecture.tex`, `whitepaper/tex/figures/fig-locksteps.tex`, `whitepaper/tex/figures/fig-making.tex`, `whitepaper/tex/figures/fig-modes.tex`, `whitepaper/tex/figures/fig-outback.tex`, `whitepaper/tex/figures/fig-reflection.tex`, `whitepaper/tex/figures/fig-seat.tex`, `whitepaper/tex/figures/fig-stream.tex`, `whitepaper/tex/figures/fig-swap.tex`, `whitepaper/tex/figures/fig-txbtc.tex`, `whitepaper/tex/tacit-v2.tex` | written for this repository | n/a | n/a | 2026-12-29 | 20 |
 
 Each file of the first three rows is the git blob of that commit at the same path (below `starfish/` for rows two and three), with the same file mode.
 No path was renamed. Where `z0r0z/tacit` and `z0r0z/starfish-beta` both hold a file of `contracts/starfish/`, the one here is `z0r0z/tacit`'s.

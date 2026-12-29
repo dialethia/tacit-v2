@@ -355,9 +355,10 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     const paid = paidMark({ asset, fn, exit, recipient, payee, exitData, show });
     const same = paid == null ? [] : tied.filter((g) => g.paid.includes(paid));
     const reverted = same.find((g) => g.until > Date.now());
-    // the earlier ones this spend takes a note of (two at most, what a spend can), so that both cannot land: reverted, of unknown fate, or
-    // with a note free again. One that is on its way is left to land, and the person is told of it (`inFlight`)
-    const redo = same.filter((g) => g === reverted || g.unsure || [...g.nfs].some((nf) => !pending.has(nf))).slice(0, 2);
+    // the earlier ones this spend must take a note of, so that both cannot land: reverted, of unknown fate, or with a note free again. All of
+    // them: a spend takes two notes, so where no two touch every one, nothing is proven. One on its way is left to land, and the person is
+    // told of it (`inFlight`)
+    const redo = same.filter((g) => g === reverted || g.unsure || [...g.nfs].some((nf) => !pending.has(nf)));
     const must = redo.map((g) => g.nfs), inFlight = same.some((g) => !redo.includes(g));
     const open = new Set(); // notes of a spend of unknown fate: held out of every spend but one to the same payee
     for (const g of redo) if (g.unsure) for (const nf of g.nfs) open.add(nf);

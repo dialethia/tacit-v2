@@ -352,4 +352,26 @@ await t('the relay client says a spend it could not send for want of a private r
   } finally { if (had) globalThis.__tacitRelayFetch = had; }
 });
 
+await t('three refused payments to one payee: two notes cannot replace all three, so the retry is not proven until only two can still land', async () => {
+  const chain = fakeChain();
+  for (let k = 0; k < 6; k++) chain.shield(5n + BigInt(k), 100n, keys.depositInner(k));
+  chain.head = 20n;
+  let proofs = 0;
+  const relay = relayOf(() => 10n, (n) => (n <= 3 ? { state: 'refused' } : { state: 'landed' }));
+  const w = open(ROOT, chain, relay, { prove: async (i) => { proofs++; return stubProve(i); } });
+  const sent = [];
+  for (let k = 0; k < 3; k++) sent.push(await w.send({ to: payee.address, asset: ETH, units: 150n })); // each while the last is on its way
+  for (const s of sent) assert.equal((await s.settled()).state, 'refused');
+  assert.equal(w.balance(ETH), 600n);
+  await assert.rejects(w.send({ to: payee.address, asset: ETH, units: 150n }), (e) => e.held === true && /cannot replace them all/.test(e.message));
+  assert.equal(proofs, 3, 'nothing was proven for the refused retry');
+  assert.equal(relay.sent.length, 3);
+  // a payment to someone else takes a note of one of them, which leaves two: now one retry names a note of each
+  const away = await w.send({ to: other.address, asset: ETH, units: 50n });
+  chain.transact(30n, away.tx); chain.head = 31n;
+  await w.send({ to: payee.address, asset: ETH, units: 150n });
+  const all = txs(relay), retry = all[all.length - 1], gone = new Set(all[3].nf);
+  for (const old of all.slice(0, 3)) assert.ok(old.nf.some((nf) => gone.has(nf) || retry.nf.includes(nf)), 'every earlier payment is dead or shares a note with the retry');
+});
+
 done('relayer');

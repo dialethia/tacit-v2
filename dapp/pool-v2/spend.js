@@ -78,6 +78,10 @@ export function inputsFor({ scanner, asset, need, exclude = new Set(), first = [
   const inputs = pickInputs(free, need, first, must);
   if (inputs) return inputs;
   if (pickInputs(free, need)) {
+    // more than two earlier payments to replace: no amount makes one spend touch them all
+    if (must.length > 2 && !pickInputs(free, 0n, [], must)) {
+      throw Object.assign(new Error('Several earlier payments to this address can still be sent, and one spend cannot replace them all. Wait for one to land, or move one of their notes with a payment to someone else, then try again. Nothing was sent.'), { held: true });
+    }
     throw Object.assign(new Error('An earlier spend from this wallet was proven and has not landed: it can still be sent, so the next spend has to use one of its notes, and this amount does not fit with them. Send a smaller amount first. Nothing was sent.'), { held: true });
   }
   const have = scanner.balance(asset), offered = free.reduce((a, n) => a + n.v, 0n);

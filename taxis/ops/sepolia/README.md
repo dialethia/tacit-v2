@@ -279,8 +279,15 @@ together. `taxis open` is the main tool as it is: it reads the parameters from e
 | `20-export`, `21-open` | `export`; `checker-fetch.sh` for both files, `open-prep.sh`, `taxis open` | |
 | `22-spend` | `signet-wallet.sh`, `spend-bitcoind.sh` back to the paying wallet | one confirmation of a spend of the shown output |
 
+If someone finalized while the driver was down, step 14 reads the issued NFT directly from the gate.
+It checks the lock receipt against the saved funding transaction, seed, output key, amount and class, and
+checks that the outpoint identifies that NFT. It restores a missing `PAYID` from the transaction and output
+index. A restart past step 14 repeats this check, even after burn, because the lock retains the receipt.
+If the read fails or a saved identifier disagrees, inspect the RPC and run state before clearing `FAILED`.
+Preserve the saved identifiers and step markers. Recovery does not require another payment.
+
 Step 22 checks the decoded inputs from Bitcoin Core’s verbose `gettransaction` against the saved `TXID` and
-`PAYID` from steps 12 and 13. A wallet history entry alone cannot complete the run. If the lock wallet has
+`PAYID` reconciled at step 14. A wallet history entry alone cannot complete the run. If the lock wallet has
 already been unloaded, the paying wallet must be loaded and able to see the returned payment. A restart
 between `22-spend.done` and `DONE` rechecks the spend through that wallet without sending again. If the
 check fails, inspect the payment record and node status before resuming. Keep the saved transaction IDs.

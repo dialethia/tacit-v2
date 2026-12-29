@@ -1,4 +1,4 @@
-"""Run the actual rehearsal driver from step 22 with offline command fixtures."""
+"""Run the actual rehearsal driver from issuance or step 22 with offline command fixtures."""
 import json
 import os
 from pathlib import Path
@@ -12,18 +12,29 @@ SPEND = "ab" * 32
 WALLET = "rt-lock-12345678"
 
 # Never source a run config or use a node, key, or wallet. Only local cast
-# encoding and hashing use the real tool. Skip all steps before the spend.
+# encoding and hashing use the real tool. Skip unrelated steps.
 CONFIG = r"""
 OPS=$RT
 BITCOIN_CLI=fixture
 ETH_RPC_URL=unused
 PAYER_WALLET=payer
 KEEPALIVE=$RT/keepalive
+KEYS=$RT
+RELAY=mock
+setsid() { return 0; }
 flock() { return 0; }
 sleep() { if [ "$1" = 240 ]; then exit 0; fi; }
 cast() {
   case "$1" in
-    call|block-number) echo 1 ;;
+    call)
+      case "$5" in
+        nftOf*) cat "$RT/issued" ;;
+        pendingOf*) printf '1\n2\n3\n4\n5\n6\n%s\n' "$(cat "$RT/state/OKEY")" ;;
+        record*) cat "$RT/record" ;;
+        idOf*) [ "$7" = 7 ] && echo "101 [1.01e2]" ;;
+        *) echo 1 ;;
+      esac ;;
+    block-number) echo 1 ;;
     abi-encode|keccak) command cast "$@" ;;
     *) exit 91 ;;
   esac
@@ -79,9 +90,19 @@ class Spend(unittest.TestCase):
         # Compute the gate ID independently of the driver's pay_id function.
         data = bytes.fromhex(FUND)[::-1] + (7).to_bytes(32, "big")
         payment = subprocess.check_output(["cast", "keccak", "0x" + data.hex()], text=True).strip()
-        for name, value in dict(TXID=FUND, PAYID=payment, SEED="0x12345678", ERC20="token",
+        self.payment = payment
+        seed, key = "12345678" * 8, "ab" * 32
+        self.words = [bytes.fromhex(FUND)[::-1].hex(), f"{7:064x}", f"{10000:064x}",
+                      f"{42:064x}", seed, key, "cd" * 32, f"{1:064x}"]
+        (self.root / "issued").write_text("101 [1.01e2]")
+        self.record()
+        for name, value in dict(TXID=FUND, PAYID=payment, SEED="0x" + seed, ERC20="token",
+                                GATE="gate", OKEY="0x" + key, NFT="101",
                                 LOCK_ADDRESS="mock", KEY_FILE_OF_LOCK="unused").items():
             (self.state / name).write_text(value)
+
+    def record(self):
+        (self.root / "record").write_text("0x" + "".join(self.words))
 
     def write(self, name, value):
         (self.root / name).write_text(json.dumps(value))
@@ -182,7 +203,82 @@ class Spend(unittest.TestCase):
         (self.state / "SPEND_TXID.tmp").mkdir()
         self.run_driver(False, sends=1)
 
-    def test_missing_payment(self):
+    def resume_show(self):
+        for name in ("13-show.done", "14-finalize.done", "PAYID", "NFT"):
+            (self.state / name).unlink()
+
+    def test_issued_while_down(self):
+        self.resume_show()
+        self.saved()
+        self.run_driver(True)
+        self.assertEqual((self.state / "PAYID").read_text().strip(), self.payment)
+        self.assertEqual((self.state / "NFT").read_text().strip(), "101")
+
+    def test_normal_show_and_finalize(self):
+        self.resume_show()
+        (self.root / "issued").write_text("0")
+        for name, body in [
+            ("show", 'echo "payment in block 50, place 1, output 7, 10000 sats; relay tip 55"'),
+            ("finalize", 'echo 101 > "$RT/issued"'),
+        ]:
+            f = self.root / (name + ".sh")
+            f.write_text("#!/bin/sh\n" + body + "\n")
+            f.chmod(0o700)
+        self.saved()
+        self.run_driver(True)
+        self.assertEqual((self.state / "PAYID").read_text().strip(), self.payment)
+
+    def test_empty_finalization_read(self):
+        self.resume_show()
+        (self.state / "13-show.done").touch()
+        (self.root / "issued").write_text("")
+        self.assertEqual(self.run_driver(False), "")
+        self.assertFalse((self.state / "14-finalize.done").exists())
+        self.assertFalse((self.state / "NFT").exists())
+
+    def test_failed_issuance_read(self):
+        self.resume_show()
+        (self.root / "issued").unlink()
+        self.assertEqual(self.run_driver(False), "")
+        for name in ("13-show.done", "14-finalize.done", "NFT", "PAYID"):
+            self.assertFalse((self.state / name).exists())
+
+    def test_missing_payment_after_burn(self):
+        (self.state / "PAYID").unlink()
+        self.saved(marker=True)
+        self.run_driver(True)
+        self.assertEqual((self.state / "PAYID").read_text().strip(), self.payment)
+
+    def test_conflicting_payment(self):
+        bad = "0x" + "ff" * 32
+        (self.state / "PAYID").write_text(bad)
+        self.assertEqual(self.run_driver(False), "")
+        self.assertEqual((self.state / "PAYID").read_text(), bad)
+
+    def test_conflicting_nft(self):
+        (self.state / "NFT").write_text("102")
+        self.assertEqual(self.run_driver(False), "")
+
+    def test_wrong_receipt(self):
+        (self.state / "PAYID").unlink()
+        for i in (0, 1, 2, 4, 5, 7):
+            with self.subTest(word=i):
+                old = self.words[i]
+                self.words[i] = f"{9:064x}"
+                self.record()
+                self.assertEqual(self.run_driver(False), "")
+                self.assertFalse((self.state / "PAYID").exists())
+                (self.state / "FAILED").unlink()
+                self.words[i] = old
+
+    def test_failed_payment_write(self):
+        self.resume_show()
+        (self.state / "PAYID.tmp").mkdir()
+        self.assertEqual(self.run_driver(False), "")
+        self.assertFalse((self.state / "14-finalize.done").exists())
+
+    def test_missing_payment_and_incomplete_record(self):
+        (self.root / "record").write_text("0x00")
         (self.state / "PAYID").unlink()
         self.assertEqual(self.run_driver(False), "")
 

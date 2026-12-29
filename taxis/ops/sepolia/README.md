@@ -279,6 +279,13 @@ together. `taxis open` is the main tool as it is: it reads the parameters from e
 | `20-export`, `21-open` | `export`; `checker-fetch.sh` for both files, `open-prep.sh`, `taxis open` | |
 | `22-spend` | `signet-wallet.sh`, `spend-bitcoind.sh` back to the paying wallet | one confirmation of a spend of the shown output |
 
+Step 08 checks each maker's slot against the note computed from its local `checked.bin` and `proof.bin`.
+Only an explicit zero permits submission. A missing reply after RPC retries, malformed value or different
+note stops the run. If a successful send remains unconfirmed after polling, check the transaction and
+the slot on a current node before clearing `FAILED`. Keep the original files. On restart a matching
+note skips the send. Run `python3 -B taxis/ops/sepolia/test-redeem-share.py` offline with Bash and
+Foundry's `cast` to exercise this step with simulated reads and sends.
+
 Step 22 checks the decoded inputs from Bitcoin Core’s verbose `gettransaction` against the saved `TXID` and
 `PAYID` from steps 12 and 13. A wallet history entry alone cannot complete the run. If the lock wallet has
 already been unloaded, the paying wallet must be loaded and able to see the returned payment. A restart

@@ -413,16 +413,43 @@ s_prove() {
     [ -n "$ok" ] || return 1
   done
 }
-p_note() { [ "$(w "$DRAW" "noteOf(bytes32,uint256)(bytes32)" "$(val SEED)" "$1")" != "$ZERO32" ]; }
+# Match maker-send.sh and TaxisSeatGate.shareChecked. A note for different
+# files cannot be used by our checkers, even when it occupies the right slot.
+share_note() {
+  local data
+  data=$(python3 -I -c '
+import hashlib, pathlib, sys
+folder = pathlib.Path(sys.argv[1])
+checked = (folder / "checked.bin").read_bytes()
+proof = (folder / "proof.bin").read_bytes()
+if len(checked) != 1041 or len(proof) != 512:
+    sys.exit("unexpected checked share or proof length")
+print("0x" + checked.hex() + hashlib.sha256(proof).hexdigest())
+' "$1") || return 1
+  cast keccak "$data"
+}
+# ensure treats a false check as permission to send. Only a confirmed zero
+# means absent. Stop on uncertainty, including while polling after a send.
+p_note() {
+  local note
+  note=$(c "$DRAW" "noteOf(bytes32,uint256)(bytes32)" "$1" "$2") || fail "cannot read share slot $2"
+  [[ "$note" =~ ^0x[0-9a-fA-F]{64}$ ]] || fail "invalid note for share slot $2"
+  [ "$note" = "$ZERO32" ] && return 1
+  same "$note" "$3" || fail "share slot $2 does not match the maker's files"
+}
 s_send() {
-  local who slot left
+  local who slot left seed expected
+  seed=$(val SEED) && [[ "$seed" =~ ^0x[0-9a-fA-F]{64}$ ]] || fail "invalid draw seed"
   pub_up
   left=$(( $(val DRAWN_AT) + $(w "$DRAW" "SHARE_BLOCKS()(uint256)") - $(blk) ))
   say "the shares are due in $left blocks"
   for who in $MAKERS_WHO; do
     slot=$(slot_of_who "$who") || return 1
     curl -sS -f -o /dev/null "http://127.0.0.1:$PUB_PORT/$who/checked.bin" || { echo "the files of $who are not served"; return 1; }
-    ensure 4 40 p_note "$slot" -- as "$who" "$OPS/maker-send.sh" "$(val SEED)" "$F/$who" "http://127.0.0.1:$PUB_PORT/$who" || return 1
+    expected=$(share_note "$F/$who") && [[ "$expected" =~ ^0x[0-9a-fA-F]{64}$ && "$expected" != "$ZERO32" ]] ||
+      fail "cannot compute the expected share note for $who"
+    ensure 4 40 p_note "$seed" "$slot" "$expected" -- as "$who" "$OPS/maker-send.sh" "$seed" "$F/$who" "http://127.0.0.1:$PUB_PORT/$who" ||
+      fail "share slot $slot unconfirmed: check the submission before resuming"
   done
 }
 # p_vouched <share's slot> <voucher's slot>

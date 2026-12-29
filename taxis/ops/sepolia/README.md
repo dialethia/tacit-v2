@@ -277,7 +277,17 @@ together. `taxis open` is the main tool as it is: it reads the parameters from e
 | `17-inputs` | `taxis-gate-host inputs --save` against each beacon node in turn | the burn's block to be final |
 | `18-execute`, `19-gate-proof` | `taxis-gate-host execute`, then `groth16`, from the saved inputs | free memory |
 | `20-export`, `21-open` | `export`; `checker-fetch.sh` for both files, `open-prep.sh`, `taxis open` | |
-| `22-spend` | `signet-wallet.sh`, `spend-bitcoind.sh` back to the paying wallet | one confirmation |
+| `22-spend` | `signet-wallet.sh`, `spend-bitcoind.sh` back to the paying wallet | one confirmation of a spend of the shown output |
+
+Step 22 checks the decoded inputs from Bitcoin Core’s verbose `gettransaction` against the saved `TXID` and
+`PAYID` from steps 12 and 13. A wallet history entry alone cannot complete the run. If the lock wallet has
+already been unloaded, the paying wallet must be loaded and able to see the returned payment. A restart
+between `22-spend.done` and `DONE` rechecks the spend through that wallet without sending again. If the
+check fails, inspect the payment record and node status before resuming. Keep the saved transaction IDs.
+Existing `DONE` runs stay terminal.
+
+Run `python3 -B taxis/ops/sepolia/test-redeem-spend.py` from the repository root with Bash and Foundry’s
+`cast` on PATH. The test uses temporary files and simulated wallet replies. It needs no node or keys.
 
 `PROOF_WORKERS` in the config sets how wide the gate proof runs: each entry is
 `<core workers>,<recursion provers>` (`SP1_WORKER_NUM_CORE_WORKERS`, `SP1_WORKER_NUM_RECURSION_PROVER_WORKERS`; SP1's

@@ -70,9 +70,7 @@ git submodule update --init contracts/poolv2/lib/forge-std contracts/poolv2/lib/
 
 #### Local test checklist
 
-- [ ] Check the local totals. At [d7c672c96](https://github.com/src-company/tacit-v2/tree/d7c672c964e1abe4db9bee0fd84c556d2ecbf55c), Taxis passed 876 tests and skipped 5. Pool V2 passed 1,310 and skipped 36. Neither had failures.
-  The [audit run](AUDIT-SCOPE.md#what-was-run-and-what-was-not) lists 35 Pool skips. Count individual tests when comparing runs. The four fork suites now skip five tests, including both [deposit router tests](contracts/poolv2/test/V2DepositRouterFork.t.sol) without `MAINNET_RPC_URL`.
-- [ ] After both builds, check that the Taxis integration tests actually ran. This subset of Pool V2 recorded 138 passes and no skips.
+- [ ] After both builds, check that the Taxis integration tests actually ran.
 
 ```sh
 (cd contracts/poolv2 && forge test --match-path 'test/Taxis*.t.sol')

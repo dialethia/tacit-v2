@@ -73,7 +73,15 @@ class Share(unittest.TestCase):
             self.replies(i, NOTES[i])
         (self.root / "config").write_text(CONFIG)
         send = self.root / "maker-send.sh"
-        send.write_text('#!/bin/sh\nbasename "$2" >> "$RT/sends"\ntest ! -e "$RT/reject"\n')
+        send.write_text("""#!/bin/sh
+basename "$2" >> "$RT/sends"
+if [ -e "$RT/mined" ]; then
+  # lib.sh reports a successful receipt before maker-send.sh checks the note.
+  printf 'tx 0x%064d block 100 gas 1234\\n' 1
+  exit 1
+fi
+test ! -e "$RT/reject"
+""")
         send.chmod(0o700)
         (self.root / "sends").touch()
 
@@ -124,6 +132,16 @@ class Share(unittest.TestCase):
         self.run_step(False)
 
     def test_unconfirmed_success_is_not_repeated(self):
+        self.replies(0, ZERO)
+        self.run_step(False, ["house-maker"])
+
+    def test_mined_then_stale_sender_read(self):
+        (self.root / "mined").touch()
+        self.replies(0, *([ZERO] * 6), NOTES[0])
+        self.run_step(True, ["house-maker"])
+
+    def test_mined_but_never_visible(self):
+        (self.root / "mined").touch()
         self.replies(0, ZERO)
         self.run_step(False, ["house-maker"])
 

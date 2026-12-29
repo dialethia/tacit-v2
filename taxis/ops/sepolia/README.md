@@ -260,6 +260,16 @@ together. `taxis open` is the main tool as it is: it reads the parameters from e
 
 ### The steps, and what each waits for
 
+Step 08 checks each maker's slot against the note computed from its local `checked.bin` and `proof.bin`.
+Only an explicit zero permits submission. A missing reply after RPC retries, malformed value or different
+note stops the run. If a successful send remains unconfirmed after polling, check the transaction and
+the slot on a current node before clearing `FAILED`. Keep the original files. On restart a matching
+note skips the send. If the node loses the send response before reporting a receipt, the driver
+can still retry after zero reads. Check the transaction history before manually retrying.
+
+Run `python3 -B taxis/ops/sepolia/test-redeem-share.py` offline with Bash and
+Foundry's `cast` to exercise this step with simulated reads and sends.
+
 | step | what it runs | waits for |
 |---|---|---|
 | `00-tools` | checks the tools, the circuit files, the node and the wallet | |
@@ -278,13 +288,6 @@ together. `taxis open` is the main tool as it is: it reads the parameters from e
 | `18-execute`, `19-gate-proof` | `taxis-gate-host execute`, then `groth16`, from the saved inputs | free memory |
 | `20-export`, `21-open` | `export`; `checker-fetch.sh` for both files, `open-prep.sh`, `taxis open` | |
 | `22-spend` | `signet-wallet.sh`, `spend-bitcoind.sh` back to the paying wallet | one confirmation of a spend of the shown output |
-
-Step 08 checks each maker's slot against the note computed from its local `checked.bin` and `proof.bin`.
-Only an explicit zero permits submission. A missing reply after RPC retries, malformed value or different
-note stops the run. If a successful send remains unconfirmed after polling, check the transaction and
-the slot on a current node before clearing `FAILED`. Keep the original files. On restart a matching
-note skips the send. Run `python3 -B taxis/ops/sepolia/test-redeem-share.py` offline with Bash and
-Foundry's `cast` to exercise this step with simulated reads and sends.
 
 Step 22 checks the decoded inputs from Bitcoin Core’s verbose `gettransaction` against the saved `TXID` and
 `PAYID` from steps 12 and 13. A wallet history entry alone cannot complete the run. If the lock wallet has

@@ -437,6 +437,14 @@ p_note() {
   [ "$note" = "$ZERO32" ] && return 1
   same "$note" "$3" || fail "share slot $2 does not match the maker's files"
 }
+# lib.sh prints the receipt before maker-send.sh reads the note. A stale
+# read can fail that script after mining. Poll the slot without resending.
+send_share() {
+  local out rc=0
+  out=$(as "$@") || rc=$?
+  printf '%s\n' "$out"
+  [ "$rc" = 0 ] || grep -Eq '^tx 0x[0-9a-fA-F]{64} block ' <<<"$out"
+}
 s_send() {
   local who slot left seed expected
   seed=$(val SEED) && [[ "$seed" =~ ^0x[0-9a-fA-F]{64}$ ]] || fail "invalid draw seed"
@@ -448,7 +456,7 @@ s_send() {
     curl -sS -f -o /dev/null "http://127.0.0.1:$PUB_PORT/$who/checked.bin" || { echo "the files of $who are not served"; return 1; }
     expected=$(share_note "$F/$who") && [[ "$expected" =~ ^0x[0-9a-fA-F]{64}$ && "$expected" != "$ZERO32" ]] ||
       fail "cannot compute the expected share note for $who"
-    ensure 4 40 p_note "$seed" "$slot" "$expected" -- as "$who" "$OPS/maker-send.sh" "$seed" "$F/$who" "http://127.0.0.1:$PUB_PORT/$who" ||
+    ensure 4 40 p_note "$seed" "$slot" "$expected" -- send_share "$who" "$OPS/maker-send.sh" "$seed" "$F/$who" "http://127.0.0.1:$PUB_PORT/$who" ||
       fail "share slot $slot unconfirmed: check the submission before resuming"
   done
 }

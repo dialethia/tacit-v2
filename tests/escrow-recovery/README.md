@@ -57,7 +57,11 @@ lock IDs to a provider. Results stay local and contain no signing data.
 This does not exercise Bitcoin settlement, construct transactions, change the live
 wallet or verify a deployed service.
 
-## Local wallet integration
+## Wallet recovery from offline history
+
+Rows cover locks **funded by this wallet**. A lock funded by someone else
+does not appear just because its claim would pay this wallet, even if that
+claim is still owed. A shielded payout can still appear in the pool scan.
 
 Call `wallet.escrowRecovery(checkpoint, history, { wide: true })` with trusted,
 normalized offline data. Omit the third argument for the ordinary scan.

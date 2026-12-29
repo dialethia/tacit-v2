@@ -222,3 +222,67 @@ assert.throws(() => device.escrowRecovery(paidAnchor, source));
 assert.throws(() => device.escrowRecovery(anchor, history(snapshot([refund, paid], 4))));
 assert.deepEqual(view(device), untouched);
 console.log('Wallet restore, restart, wider scan, lifecycle and isolation passed,', invalid.length + 2, 'inconsistent histories rejected');
+
+// Isolate each guard: when replacing a shield, supply the root for its actual leaf.
+let rejected = 0;
+function reject(h, checkpoint = anchor) {
+  assert.throws(() => device.escrowRecovery(checkpoint, h), /inconsistent escrow/);
+  rejected++;
+}
+reject(source, { ...anchor, chainId: 1n });
+reject(source, { ...anchor, pool: destination });
+const sameContract = history();
+sameContract.escrow = sameContract.logs[0].address = at.pool;
+reject(sameContract, { ...anchor, escrow: at.pool });
+const capped = openWallet(42, { get: k => k.startsWith('pool-v2-deposit:') ? String(WIDE_GAP + 1) : null, set: forbidden });
+const beyond = history(snapshot([], 1, { refundInner: keys().depositInner(WIDE_GAP) }));
+assert.equal(status(beyond, anchor, capped), 'check-destination');
+
+const twice = history(), other = history(snapshot([], 1, { deadline: 1002n }));
+twice.logs.push({ ...other.logs[0], logIndex: 2n });
+twice.stateOf = new Map([...twice.stateOf, ...other.stateOf]);
+reject(twice);
+const wrongAsset = history();
+wrongAsset.poolLogs[1].topics[1] = hash(ASSET.TXBTC);
+reject(wrongAsset);
+for (const [first, second] of [[0n, 0n], [nf + 1n, nf]]) {
+  const h = history();
+  h.poolLogs.push(poolLog(TOPIC.Transacted, 11n, 0n, [first, second, 0, 0, 2, 224, 256, 0, 0]));
+  reject(h);
+}
+const inconsistentLeaf = history();
+inconsistentLeaf.poolLogs[0] = shieldLog({ ...deposit, units: units + 1n }, 8n, 0n);
+reject(inconsistentLeaf);
+const collision = history(snapshot([refund, owed], 3));
+collision.poolLogs.push(poolLog(TOPIC.Transacted, 12n, collision.logs[1].logIndex, [nf + 1n, 0, 0, 0, 2, 224, 256, 0, 0]));
+reject(collision);
+for (const change of [{ inner: terms.claimInner }, { units: units + 1n }, { asset: ASSET.TXBTC }]) {
+  const e = { ...payout, ...change };
+  e.leaf = leafOf(e.asset, e.units, e.inner);
+  const h = history(snapshot([refund, paid], 4), e);
+  h.poolLogs.at(-1).topics[1] = hash(e.asset);
+  reject(h, { ...anchor, poolRoot: restore(undefined, [deposit, spent, e]).tree.root() });
+}
+const wrongSide = history(snapshot([claim, ['Paid(bytes32,bool,uint256)', 1n, 2n]], 4), payout);
+reject(wrongSide, paidAnchor);
+const splitPayout = structuredClone(settled);
+splitPayout.poolLogs.at(-1).transactionHash = hash(999n);
+reject(splitPayout, paidAnchor);
+const early = history(snapshot([refund, paid], 4), payout);
+early.poolLogs.at(-1).logIndex = 0n;
+reject(early, paidAnchor);
+
+const reusedTx = history();
+reusedTx.poolLogs[0].transactionHash = reusedTx.logs[0].transactionHash;
+reject(reusedTx);
+// Incremental Scanner scans tolerate overlapping reads. A full replay must insert each pair once.
+const outOfOrder = history();
+outOfOrder.poolLogs.push(poolLog(TOPIC.Transacted, 9n, 0n, [nf + 1n, 0, 0, 0, 2, 224, 256, 0, 0]));
+reject(outOfOrder);
+const wrongNext = history();
+wrongNext.poolLogs.push(poolLog(TOPIC.Transacted, 11n, 0n, [nf + 1n, 0, 0, 0, 0, 224, 256, 0, 0]));
+reject(wrongNext);
+const repeatedPair = history();
+repeatedPair.poolLogs.push(poolLog(TOPIC.Transacted, 11n, 0n, [nf + 1n, 0, deposit.leaf, 0, 0, 224, 256, 0, 0]));
+reject(repeatedPair);
+console.log(rejected, 'additional contradictory histories rejected, stored counter capped');

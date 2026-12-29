@@ -133,12 +133,15 @@ export function recoverEscrows(keys, deployment, checkpoint, history, { wide, ha
   const seen = new Set();
   const spends = new Map(), shields = new Map(), positions = new Set();
   const hashes = new Map([[block, blockHash]]);
+  const txHeights = new Map();
   function position(log, source) {
     const { blockNumber: height, logIndex: index } = log;
     requireEvidence(log.address === source && !log.removed && hash(log.transactionHash) && hash(log.blockHash)
       && typeof height === 'bigint' && height >= from && height <= block
       && typeof index === 'bigint' && index >= 0n && index < 1n << 64n
       && (!hashes.has(height) || hashes.get(height) === log.blockHash));
+    requireEvidence(!txHeights.has(log.transactionHash) || txHeights.get(log.transactionHash) === height);
+    txHeights.set(log.transactionHash, height);
     hashes.set(height, log.blockHash);
     const pos = (height << 64n) + index;
     requireEvidence(!positions.has(pos));
@@ -152,6 +155,8 @@ export function recoverEscrows(keys, deployment, checkpoint, history, { wide, ha
     last = pos;
     const e = decodeLog(log);
     requireEvidence(e);
+    // Full replay has no overlap. Even a zero-output Transacted reports the current nextIndex.
+    requireEvidence(e.index === scan.tree.next);
     if (e.kind === 'Transacted') {
       requireEvidence(e.nf[0] !== 0n);
       for (const nf of e.nf) {

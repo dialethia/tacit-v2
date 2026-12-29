@@ -61,6 +61,7 @@
 // that says to send from the person's own account (`ownAccount: true`), which needs no relayer. 'bls' is a pool whose verifier is the
 // BLS verifier itself (the DEV previews). `onProgress` gets the garnish's progress.
 import { poolKeys, decodeAddress } from './keys.js';
+import { recoverEscrows } from './escrow-recovery.js';
 import { Scanner } from './scan.js';
 import { buildSpend, shapeOf, inputsFor } from './spend.js';
 import { readVerifier, readFastOff, maxTokens, txGasLimit } from './dualmode.js';
@@ -524,6 +525,11 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     address: keys.address,
     short: keys.short,
     get block() { return scanner.block; },
+    // Offline only. Replay independently, never replace a live scan or release a pending spend.
+    escrowRecovery(checkpoint, history, { wide = false } = {}) {
+      return recoverEscrows(keys, { chainId: BigInt(chainId), pool: pool.toLowerCase(), from: BigInt(deployBlock) },
+        checkpoint, history, { wide, handed: stored() });
+    },
     async sync() { await synced(); return this; },
     /**
      * Starts over from the pool's deploy block: what a recovery from keys alone does. `gap` tries that many deposit numbers past the highest

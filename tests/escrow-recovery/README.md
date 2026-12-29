@@ -54,5 +54,33 @@ or state disagreement reject the snapshot. This does not authenticate the source
 detect simultaneous omissions from both inputs, or check consensus. A live design
 would need consistent private reads and coverage guarantees. Do not send matched
 lock IDs to a provider. Results stay local and contain no signing data.
-This does not exercise Bitcoin settlement, construct transactions, change the
+This does not exercise Bitcoin settlement, construct transactions, change the live
 wallet or verify a deployed service.
+
+## Local wallet integration
+
+Call `wallet.escrowRecovery(checkpoint, history, { wide: true })` with trusted,
+normalized offline data. Omit the third argument for the ordinary scan.
+The method builds a separate Scanner from deployment, so an interrupted wallet
+can recover without opening a saved scan or changing any live balance, holds,
+deposit numbers or storage. The local deposit counter can extend the initial
+window up to 500. Wide mode tries 500 numbers past each discovery. A larger gap
+or missing inputs can hide a lock. Empty rows do not establish absence.
+
+- Supply an independent checkpoint with bigint chainId, block, timestamp (seconds)
+  and poolRoot, plus lowercase pool, escrow and blockHash. The caller must verify
+  the deployment pair, finality and canonical ancestry.
+- History repeats those fields except poolRoot. Include bigint from (the wallet's
+  deployment block), complete set to true, and stateOf as a Map from every lock
+  ID to its numeric state. Provide ordered poolLogs (Shielded and Transacted) and
+  logs (the seven escrow events). Each ABI log carries address, topics, data,
+  blockHash, transactionHash and bigint blockNumber and logIndex. Use lowercase hex.
+- The result contains block, blockHash and rows. Each row gives the local lock ID,
+  deadline in seconds, status and a descriptive action label only. Keep it private.
+  A claim closes the refund path but says nothing about Bitcoin settlement.
+  Discard results if the checkpoint changes. Never sum these rows into balances.
+
+Checks for matching transactions, positions and pool root catch inconsistent inputs.
+They cannot authenticate a supplied history or prove it is complete. In particular
+a spend with no outputs leaves the pool root unchanged. The low-level discover
+function is for scanner regressions only and skips the deployment and log joins.

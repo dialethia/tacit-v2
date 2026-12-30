@@ -55,6 +55,7 @@ interface IWeGate {
 /// TaxisSeatDraw's constructor argument of the same name
 struct SeatTerms {
     uint256 deposit;
+    address steward;
     uint256 drawn;
     uint256 least;
     uint256 perEpoch;
@@ -704,7 +705,7 @@ contract TaxisSeatLifecycleTest is TaxisWeLifecycleKind2Test {
         // the draw, the locks, the gate
         address gateAt = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 2);
         draw = _deploy(
-            "TaxisSeatDraw", abi.encode(SEATS, gateAt, address(tac), SeatTerms(DEPOSIT, 2, 2, 4, 6, 3, 200, 500, bytes32(uint256(9))))
+            "TaxisSeatDraw", abi.encode(SEATS, gateAt, address(tac), SeatTerms(DEPOSIT, address(0x57E3), 2, 2, 4, 6, 3, 200, 500, bytes32(uint256(9))))
         );
     }
 
@@ -859,7 +860,7 @@ contract TaxisSeatLifecycleTest is TaxisWeLifecycleKind2Test {
     function _pinnedArgs(bytes32 genesis, address locks_, address draw_, address art) internal view returns (bytes memory) {
         return abi.encode(
             genesis, locks_, draw_, _pinnedSizes(), _stand(draw_), TEST_GATE_KEY, _words(), uint256(30), uint256(6 hours), uint256(12),
-            FeeTerms(MAIN_TAC, 20 ether, 1 days, 2880), version(), address(0), art
+            FeeTerms(MAIN_TAC, 10 ether, 1 days, 2880), version(), address(0), art
         );
     }
 
@@ -867,7 +868,7 @@ contract TaxisSeatLifecycleTest is TaxisWeLifecycleKind2Test {
     function _pinnedGate(bytes32 genesis) internal returns (address g, address draw_, address locks_) {
         address art = _deploy("TaxisArt", "");
         address gateAt = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 2);
-        SeatTerms memory t = SeatTerms(50e18, 5, 1, 4, 4, 9, 3600, 14_400, bytes32(uint256(9)));
+        SeatTerms memory t = SeatTerms(25e18, address(0x57E3), 5, 1, 4, 4, 9, 3600, 14_400, bytes32(uint256(9)));
         draw_ = _deploy("TaxisSeatDraw", abi.encode(SEATS, gateAt, MAIN_TAC, t));
         locks_ = _deploy("TaxisLocks", abi.encode(address(relay), uint256(6), uint256(300), gateAt));
         g = _deploy("TaxisSeatGate", _pinnedArgs(genesis, locks_, draw_, art));
@@ -966,8 +967,20 @@ contract TaxisSeatLifecycleTest is TaxisWeLifecycleKind2Test {
         vm.expectRevert(bytes("the gate's art is not taxis/sol's TaxisArt"));
         d.seatValues(g, address(relay));
         vm.clearMockedCalls();
-        _eachIsHeld(d, g, draw_, "SEATS() SPAN() TOKEN() DRAWN() LEAST() PER_EPOCH() DEPOSIT() OPEN() BENCH() SHARE_BLOCKS() LIST_BLOCKS()");
+        _eachIsHeld(d, g, draw_, "SEATS() SPAN() TOKEN() DRAWN() LEAST() PER_EPOCH() askDeposit() OPEN() BENCH() SHARE_BLOCKS() LIST_BLOCKS()");
         _eachIsHeld(d, g, draw_, "CHECK_VKEY()");
+        // the steward may have lowered the fee and the deposit: still taken, but never at zero
+        vm.mockCall(g, abi.encodeWithSignature("minFee()"), abi.encode(uint256(1 ether)));
+        vm.mockCall(draw_, abi.encodeWithSignature("askDeposit()"), abi.encode(uint256(2 ether)));
+        d.seatValues(g, address(relay));
+        vm.mockCall(g, abi.encodeWithSignature("minFee()"), abi.encode(uint256(0)));
+        vm.expectRevert(bytes("the gate's value: minFee()"));
+        d.seatValues(g, address(relay));
+        vm.clearMockedCalls();
+        vm.mockCall(draw_, abi.encodeWithSignature("askDeposit()"), abi.encode(uint256(0)));
+        vm.expectRevert(bytes("the gate's value: askDeposit()"));
+        d.seatValues(g, address(relay));
+        vm.clearMockedCalls();
         _eachIsHeld(d, g, locks_, "RESERVER() relay() CONFIRMATIONS() DELAY()");
         // the seats contract is held to its code, not only to its address
         vm.etch(SEATS, hex"00");

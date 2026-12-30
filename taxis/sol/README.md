@@ -14,7 +14,7 @@ A lock is a Bitcoin taproot output with no script tree whose key is the sum of i
 
 A value in brackets is the pin of `script/DeployTaxisSeatGate.s.sol`. `reserve`, `deposit`, `finalize`, `expire` and `redeemCommit` are the gate's.
 
-1. **Ask.** Anyone: `TaxisSeatDraw.ask(asker)`, leaving `DEPOSIT` (50 TAC). At most `PER_EPOCH` (4) in one epoch of the seats contract (800 blocks), about 36 a day. The lock is for `asker` alone.
+1. **Ask.** Anyone: `TaxisSeatDraw.ask(asker)`, leaving `askDeposit()` (25 TAC at first). At most `PER_EPOCH` (4) in one epoch of the seats contract (800 blocks), about 36 a day. The lock is for `asker` alone.
 2. **Randomness.** Anyone, in the next epoch: `keep(blockHeader)` with the header of that epoch's block `RAND_BLOCK` (64), or `keepNow()` inside that block. The randomness is its `prevrandao`.
 3. **Draw.** Anyone: `draw()`, once for each lock asked for in the epoch before, in order. It makes the seed (nobody picks it) and the members: the house's maker, then the makers of up to `DRAWN` (5) seat holders. With fewer than `LEAST` (1) drawn, the house's maker not ready, or no draw within the epoch, no lock is made.
 4. **Shares.** Each member, within `SHARE_BLOCKS` (3,600) blocks of the draw: `TaxisSeatGate.shareChecked(seed, checked, proofHash, uri)`. `checked` (1,041 bytes) is the share's point, its BIP-340 proof of possession, the sha256 of its file and its claim; `proofHash` is the sha256 of the claim's proof. The gate checks the point and the proof of possession, and takes no x twice (`shareTaken`).
@@ -40,7 +40,8 @@ Locks of every size are of one class, so of one token: `CLASS` commits, through 
 
 ## Fees and deposits
 
-- **The fee** of a reservation is `minFee * 2^(heat / feeDoubling)`, the fraction of the power taken linearly; each reservation adds `feeStep` seconds of heat and each second takes one off. Pinned: 20 TAC, 1 day, 2,880 seconds: a reservation made 48 minutes or more after the one before pays the least, so 30 a day evenly spaced, as many as the daily limit issues, leave the fee there. Faster ones raise it (four in one block pay 20, 20.67, 21.33 and 22 TAC), and a day's worth of heat doubles it. It is the same for every size and is not returned. Half goes to the lock's makers in equal parts, through the draw; the rest goes to `BURN` (`0x…dEaD`).
+- **The fee** of a reservation is `minFee * 2^(heat / feeDoubling)`, the fraction of the power taken linearly; each reservation adds `feeStep` seconds of heat and each second takes one off. Pinned: 10 TAC, 1 day, 2,880 seconds: a reservation made 48 minutes or more after the one before pays the least, so 30 a day evenly spaced, as many as the daily limit issues, leave the fee there. Faster ones raise it (four in one block pay 10, 10.33, 10.67 and 11 TAC), and a day's worth of heat doubles it. It is the same for every size and is not returned. Half goes to the lock's makers in equal parts, through the draw; the rest goes to `BURN` (`0x…dEaD`).
+- **The steward** lowers the two amounts and does nothing else: `TaxisSeatGate.lowerFee` (the least fee) and `TaxisSeatDraw.lowerDeposit`. Nothing raises them or sets them to zero. An asking keeps the deposit it left, and that amount is what its lock pays or gives back. The role is held in the draw, passes in two steps (`transferSteward`, `acceptSteward`) and can be given up (`renounceSteward`). On Ethereum it starts as the ops multisig (`stewardPin`).
 - **The deposit** returns to the asker if no lock is made (`reclaim`, anyone), if the lock is dropped, or if a listed lock not yet reserved is tainted (`settle`). Otherwise the members share it: when the lock is reserved, or `LIST_BLOCKS` after its listing (`settle`, anyone).
 - **Pay.** `TaxisSeatDraw.claim(seed, slot)`, by anyone, pays the slot's seat holder. `share` and `takeFees` of `TaxisWeGate` revert here (`UseChecked`).
 - **With ETH.** `TaxisReserveZap.ask` and `reserve` buy TAC through one fixed router with the ETH sent, act for `msg.sender` alone and return what is left. The pinned deploy names no zap (`zapPin()`).
@@ -80,9 +81,9 @@ A holder and a redeemer:
 |---|---|
 | `SIZE`, `SIZE_2` to `SIZE_5`, `PER_DAY` | 100,000,000, 10,000,000, 1,000,000, 100,000 and 10,000 satoshis; 30 locks issued in 24 hours |
 | `CONFIRMATIONS`, `DELAY`, `MINT_WAIT`, `MINT_CONFIRMATIONS` | 6 Bitcoin blocks, 300 Ethereum blocks; 6 hours, 12 Bitcoin blocks |
-| `MIN_FEE`, `FEE_DOUBLING`, `FEE_STEP` | 20 TAC, 1 day, 2,880 seconds |
+| `MIN_FEE`, `FEE_DOUBLING`, `FEE_STEP` | 10 TAC, 1 day, 2,880 seconds |
 | `KIND`, `LOCK_VERSION`, `HORIZON` | 2, 1, 1,893,456,000 (2030-01-01 UTC; in the statement, and the gate enforces neither) |
-| `DRAWN`, `LEAST`, `PER_EPOCH`, `DEPOSIT`, `OPEN`, `BENCH` | 5 and 1 seats, 4 locks an epoch, 50 TAC, 4 locks, 9 epochs |
+| `DRAWN`, `LEAST`, `PER_EPOCH`, `DEPOSIT`, `OPEN`, `BENCH` | 5 and 1 seats, 4 locks an epoch, 25 TAC, 4 locks, 9 epochs |
 | `SHARE_BLOCKS`, `LIST_BLOCKS` | 3,600 and 14,400 Ethereum blocks from the draw |
 | `SEATS_PIN`, `TAC_PIN`, `GENESIS_PIN` | `0x000000000001c30175A9c8d3f72CD1b756FcD312` (held to `SEATS_CODE_HASH`), `0xA1313eb9f3A445606D9583bcAc3ebeB56a858279`, Bitcoin mainnet's genesis hash |
 | `GATE_VKEY_PIN` | the `vkey` of `../gate/mainnet-pin.json`, which `../gate/build-mainnet.sh` rebuilds from the program's committed source; `test/DeployTaxisWeGate.t.sol` holds the two together, and a change to the program unsets both until it is built again |

@@ -12,6 +12,17 @@ export const SALT_NAME = Object.freeze({
   pool: 'pool', escrow: 'escrow', swapRouter: 'swap-router', boxes: 'boxes', adapter: 'txbtc-adapter', v2Router: 'v2-router', sp1Verifier: 'sp1-verifier',
 });
 
+/** What VanitySalts.sol fixes: its DEPLOYER, the pool address bought on the vanity MARKET, and the mined salts by salt name. */
+export function vanitySalts(src) {
+  const one = (re) => { const m = String(src).match(re); if (!m) throw new Error(`VanitySalts.sol has no ${re}`); return m[1]; };
+  return {
+    DEPLOYER: one(/address internal constant DEPLOYER = (0x[0-9a-fA-F]{40});/),
+    MARKET: one(/MARKET = IVanityMarket\((0x[0-9a-fA-F]{40})\);/),
+    POOL: one(/address internal constant POOL = (0x[0-9a-fA-F]{40});/),
+    salts: Object.fromEntries([...String(src).matchAll(/n == keccak256\("([a-z0-9-]+)"\)\) return (0x[0-9a-f]{64});/g)].map((m) => [m[1], m[2].slice(2)])),
+  };
+}
+
 /** The member names of `struct Suite { ... }` in the script's source, in order. */
 export function suiteOfScript(src) {
   const m = String(src).match(/struct Suite \{([^}]*)\}/);
@@ -33,7 +44,9 @@ export function suiteProblems(src) {
   if (want.join(',') !== SUITE.join(',')) bad.push(`SUITE is [${SUITE.join(', ')}], the script's Suite is [${want.join(', ')}]`);
   for (const [member, salt] of Object.entries(SALT_NAME)) {
     if (!want.includes(member)) bad.push(`SALT_NAME names ${member}, which the Suite does not have`);
-    if (!src.includes(`s.${member} = predict(deployer, saltOf(deployer, tag, "${salt}"))`)) bad.push(`plan does not predict ${member} at salt "${salt}"`);
+    // the pool goes through poolAddress, which falls back to the salt's address where no address was bought
+    const need = member === 'pool' ? ['s.pool = poolAddress(deployer, tag)', `: predict(deployer, saltOf(deployer, tag, "${salt}"))`] : [`s.${member} = predict(deployer, saltOf(deployer, tag, "${salt}"))`];
+    if (!need.every((w) => src.includes(w))) bad.push(`plan does not predict ${member} at salt "${salt}"`);
   }
   return bad;
 }

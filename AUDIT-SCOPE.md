@@ -91,7 +91,7 @@ pool contract uses the default pipeline with 200 optimizer runs, `bytecode_hash 
 | `TaxisReserveZap` | ETH in, TAC bought through one fixed router, and a lock asked for or reserved for the caller, in one transaction; a call leaves no TAC or ETH behind (everything the contract holds goes to the caller), and one call runs at a time (`Busy`: the router, the token and the refunded account cannot call back in). A seat gate may name one as its `ZAP`; the pinned deploy names none, and `DeployPoolV2.seatValues` holds the gate to that and its art contract to `TaxisArt`'s code. |
 | `TaxisVault`, `TaxisLock`, `TaxisToken`, `TaxisGate`, `BIP340` | The V2 NFT vault: one ERC-721 receipt per Bitcoin outpoint, one ERC-1155 vault, one ERC-20 minimal proxy per class (one base unit = one satoshi), the gate that admits locks, BIP-340 verification. |
 
-The Taxis pool and gate have no admin: the fee token and the terms of the fee are constructor arguments stored as immutables.
+The Taxis pool and base gate have no admin: the fee token and the terms of the fee are constructor arguments, and nothing in them changes them. The seat gate and its draw have one role, the steward (the ops multisig at deploy), which may only lower the least fee and the deposit (`lowerFee`, `lowerDeposit`): never up, never to zero, and nothing already left or paid.
 
 ## Guest programs, circuits and their pins
 
@@ -176,7 +176,7 @@ is present. Its destination is immutable.
    the vault: the vault makes the class's wrapper token at that first deposit, and the pool lists only a token that has code.
    Under Osaka rules (mainnet today) the draw's transaction costs 3,232,548 gas, the locks' 1,363,386, the art's 1,257,347 and the
    gate's 9,077,334 with the five sizes this script pins (9,052,623 with two, as the export fixture has them), each under EIP-7825's
-   cap; the gate's runtime code is 22,802 bytes and its creation code 46,839 (limits 24,576 and 49,152). Under Glamsterdam's
+   cap; the gate's runtime code is 23,009 bytes and its creation code 47,035 (limits 24,576 and 49,152). Under Glamsterdam's
    state-creation pricing (Sepolia since 2026-10-06) the gate's one transaction costs 62,820,318 gas with five sizes (62,707,687 with
    two), the draw's 22,850,126, the locks' 9,547,000 and the art's 8,819,767 (go-ethereum `evm`, "What was run"; the other constructor
    arguments are the test fixture's); state gas there is outside the cap (Sepolia block 12392250
@@ -187,9 +187,9 @@ is present. Its destination is immutable.
    The script pins the seats contract (`0x000000000001c30175A9c8d3f72CD1b756FcD312`, and on every chain but the test chains the keccak256 of
    its code, `0xb49dfb74329965aebd77e35733e4cb6c748c68c6c203c153b243db215783a0cf`: the code `taxis/sol/test/LiveSeats.sol` holds and the seat
    tests run on), TAC (its symbol and decimals too, on every chain but the test chains), the gate program key and these values, proposed on
-   2026-12-25 and set again on 2026-12-27: at most 5 seats drawn for a lock and at least 1, 4 locks asked for in an epoch of 800 blocks, a deposit of 50 TAC, at most 4
+   2026-12-25 and set again on 2026-12-27: at most 5 seats drawn for a lock and at least 1, 4 locks asked for in an epoch of 800 blocks, a deposit of 25 TAC, at most 4
    locks a drawn holder is at work on at once, a bench of 9 epochs for each lock a holder fails, 3,600 blocks for the shares and 14,400 from
-   the draw for the vouches; a lock of 100,000,000 sats or of 10,000,000, 1,000,000, 100,000 or 10,000 (`smallerSizes`), 30 locks a day (at most 30 BTC issued in 24 hours, if every one is of the largest size), a fee from 20 TAC that stays at its least while each reservation comes 48 minutes (`FEE_STEP`) or more after the one before, so for 30 a day evenly spaced, and rises when they come faster (four in one block pay 20, 20.67, 21.33 and 22 TAC), the
+   the draw for the vouches; a lock of 100,000,000 sats or of 10,000,000, 1,000,000, 100,000 or 10,000 (`smallerSizes`), 30 locks a day (at most 30 BTC issued in 24 hours, if every one is of the largest size), a fee from 10 TAC that stays at its least while each reservation comes 48 minutes (`FEE_STEP`) or more after the one before, so for 30 a day evenly spaced, and rises when they come faster (four in one block pay 10, 10.33, 10.67 and 11 TAC), the
    horizon (2030-01-01), 6 confirmations and 300 blocks, 6 hours and 12 confirmations to issue. The fee and the deposit are for a lock, the
    same for every size: they are in TAC and do not shrink with the lock, so each size down they are ten times the part of the lock they
    were, and the two smallest sizes are for trials. The deposit rests on the price of TAC on 2026-12-25, and the two windows on how long a

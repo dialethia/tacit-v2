@@ -44,6 +44,12 @@ import {Secp256k1} from "./Secp256k1.sol";
 /// `TaxisWeGate`. A listed lock that is not reserved pays them the deposit `LIST_BLOCKS` after it was listed, or
 /// gives it back to the asker if the lock is tainted first (`TaxisSeatDraw.settle`).
 ///
+/// The steward. One role, held in the draw (`TaxisSeatDraw.steward`, passed on or given up there), lowers the least fee
+/// of a reservation here (`lowerFee`) and the deposit of an asking there (`lowerDeposit`). It raises neither, sets
+/// neither to zero, and has no other power: no lock, coin, deposit left or fee paid is under it. A lock asked for
+/// keeps the deposit it was asked with; a reservation pays the fee of its moment, never above its own `maxFee`.
+/// Lowering either lowers what the makers are paid for later locks and reservations.
+///
 /// What this does not do. The gate verifies no file and no proof: the draw records who vouched. A maker can withhold
 /// its vouches and so stop a lock from being listed: the asker has the deposit back, the makers' work is lost, and the
 /// draw benches for it (see there). The files must stay retrievable for as long as the lock holds a coin: a redeemer
@@ -66,6 +72,9 @@ contract TaxisSeatGate is TaxisWeGate {
     /// `share` and `takeFees` are refused here: a share comes checked (`shareChecked`), and the makers are paid by the draw
     error UseChecked();
     error BadDraw();
+    /// `lowerFee` is the draw's steward's alone, and only downward
+    error NotSteward();
+    event FeeLowered(uint256 minFee);
     /// a lock is reserved for the account its draw was asked for, by that account itself (or through `ZAP`)
     error NotAsker();
     /// one of the lock's makers' holders is out for a kept share: the lock takes no reservation
@@ -102,6 +111,14 @@ contract TaxisSeatGate is TaxisWeGate {
         DRAW = draw_;
         ZAP = zap_;
         ART = art_;
+    }
+
+    /// Lower the least fee of a reservation. The steward only (`TaxisSeatDraw.steward`); not to zero, and never up.
+    function lowerFee(uint256 to) external {
+        if (msg.sender != DRAW.steward()) revert NotSteward();
+        if (to == 0 || to >= minFee) revert BadFee();
+        minFee = to;
+        emit FeeLowered(to);
     }
 
     /// whether the draw holds the lock to be tainted: the vault then refuses its receipt (`TaxisVault.deposit`); one

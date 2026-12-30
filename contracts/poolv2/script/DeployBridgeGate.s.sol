@@ -10,6 +10,7 @@ import {MockSP1, MockGateRelay} from "../test/BridgeGateMocks.sol";
 import {ICreateX} from "./DeployPoolV2.s.sol";
 import {BitcoinHeaderRelay} from "../src/BitcoinHeaderRelay.sol";
 import {RelayPinned} from "./RelayPinned.sol";
+import {VanitySalts} from "./VanitySalts.sol";
 
 /// @notice The FIRST generation of BridgeGate's deploy: a gate whose verifier is the BLS12-381 SP1 verifier alone. It is not the
 ///         production gate. Production is the second generation, script/DeployBridgeGateGen2.s.sol: the same BridgeGate code
@@ -309,6 +310,8 @@ contract DeployBridgeGate is Script {
 
     /// The salt of one contract in the pool suite's namespace: permissioned to `deployer`, no chain id in it (as DeployPoolV2.saltOf).
     function saltOf(address deployer, string memory tag, string memory name) public pure returns (bytes32) {
+        bytes32 mined = VanitySalts.of_(deployer, tag, name);
+        if (mined != bytes32(0)) return mined;
         return bytes32(
             abi.encodePacked(deployer, bytes1(0), bytes11(keccak256(bytes(string.concat("tacit.pool-v2.", tag, ".", name)))))
         );
@@ -331,8 +334,9 @@ contract DeployBridgeGate is Script {
         return predict(deployer, saltOf(deployer, tag, "gate-ancestry"));
     }
 
-    function predictPool(address deployer, string memory tag) public pure returns (address) {
-        return predict(deployer, saltOf(deployer, tag, "pool"));
+    function predictPool(address deployer, string memory tag) public view returns (address) {
+        address bought = VanitySalts.boughtPool(deployer, tag);
+        return bought != address(0) ? bought : predict(deployer, saltOf(deployer, tag, "pool"));
     }
 
     struct ImmutableRef {

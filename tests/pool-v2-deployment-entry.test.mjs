@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { keccak_256, bytesToHex, hexToBytes } from '../dapp/vendor/tacit-deps.min.js';
-import { SUITE, SALT_NAME, suiteOfScript, suiteProblems } from '../tools/pool-v2/suite-shape.mjs';
+import { SUITE, SALT_NAME, suiteOfScript, suiteProblems, vanitySalts } from '../tools/pool-v2/suite-shape.mjs';
 
 const strip = (h) => String(h).replace(/^0x/, '').toLowerCase();
 const kec = (...parts) => bytesToHex(keccak_256(hexToBytes(parts.map(strip).join(''))));
@@ -40,14 +40,14 @@ const record = (only = created) => ({
 
 // the chain: code everywhere, pool() pointing at the pool, the adapter's gate() at the gate, asset() 5 and token() the pool's asset 5
 // (`wrongToken`: another token), the pool's unitOf(5) `unit`; head 1100, finalized 1090 (the deployment blocks are 1000..)
-function chain({ finalized = 1090, wrongToken = false, unit = 1n, btc = 5n } = {}) {
+function chain({ finalized = 1090, wrongToken = false, unit = 1n, btc = 5n, chainId = 11155111, pool = null } = {}) {
   return http.createServer((req, res) => {
     let b = ''; req.on('data', (d) => { b += d; });
     req.on('end', () => {
       const { id, method, params } = JSON.parse(b);
       const word = (a) => '0x' + '0'.repeat(24) + strip(a);
       let result = null, error = null;
-      if (method === 'eth_chainId') result = '0x' + (11155111).toString(16);
+      if (method === 'eth_chainId') result = '0x' + chainId.toString(16);
       else if (method === 'eth_getCode') result = /^0x[0-9a-f]+$/.test(params[1]) && parseInt(params[1], 16) < 1005 ? '0x' : '0x6001'; // the pool's first block is 1005 in the resumed case
       else if (method === 'eth_blockNumber') result = '0x44c';
       else if (method === 'eth_getBlockByNumber') result = { number: '0x' + (params[0] === 'finalized' ? finalized : 1100).toString(16) };
@@ -60,7 +60,7 @@ function chain({ finalized = 1090, wrongToken = false, unit = 1n, btc = 5n } = {
         else if (sel === of('token()')) result = word(wrongToken ? '0x' + 'ee'.repeat(20) : txbtc);
         else if (sel === of('tokenOf(uint256)')) result = word(BigInt('0x' + params[0].data.slice(10)) === btc ? txbtc : ZERO);
         else if (sel === of('unitOf(uint256)')) result = w(unit);
-        else result = word(suite.pool);
+        else result = word(pool ?? suite.pool);
       }
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify(error ? { jsonrpc: '2.0', id, error: { code: 3, message: error } } : { jsonrpc: '2.0', id, result }));
@@ -74,7 +74,7 @@ async function run(rec, extra = [], srvOpts) {
   const dir = mkdtempSync(tmpdir() + '/pool-v2-');
   const file = dir + '/run-latest.json';
   writeFileSync(file, JSON.stringify(rec));
-  const p = spawn(process.execPath, ['tools/pool-v2/deployment-entry.mjs', file, `http://127.0.0.1:${srv.address().port}`, tag, ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, ['tools/pool-v2/deployment-entry.mjs', file, `http://127.0.0.1:${srv.address().port}`, srvOpts?.tag ?? tag, ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
   const code = await new Promise((ok) => p.on('close', ok));
@@ -91,6 +91,31 @@ await t('the readback accepts the Suite the deploy script returns today', async 
   const j = JSON.parse(r.out);
   assert.equal(j.contracts.pool.toLowerCase(), suite.pool);
   assert.equal(j.deployBlock, 1000 + created.indexOf('pool'));
+});
+
+await t('the mainnet deployer\'s v1 suite is taken at its mined salts and the bought pool address, and nowhere else', async () => {
+  const v = vanitySalts(readFileSync('contracts/poolv2/script/VanitySalts.sol', 'utf8'));
+  assert.equal(Object.keys(v.salts).length, 7);
+  const at = (salt) => '0x' + kec('d694', kec('ff', CREATEX, kec('0'.repeat(24) + strip(v.DEPLOYER), salt), PROXY_HASH).slice(24), '01').slice(24);
+  const real = {};
+  for (const [f, name] of FIELDS) real[f] = name ? at(v.salts[name] ?? strip(v.DEPLOYER) + '00' + kec(utf(`tacit.pool-v2.v1.${name}`)).slice(0, 22)) : suite[f];
+  Object.assign(real, { deployer: v.DEPLOYER, pool: v.POOL, adapter: ZERO, taxisGate: ZERO, v2Router: ZERO });
+  const names = ['hasher', 'hasherH2', 'hasherH3', 'hasherClimb', 'bls', 'garnish', 'verifier', 'escrow', 'swapRouter', 'boxes', 'sp1Verifier'];
+  const rec = (pool) => ({
+    chain: '1', commit: 'x', returns: { s: { value: '(' + FIELDS.map(([f]) => f === 'pool' ? pool : real[f]).join(', ') + ')' } },
+    receipts: [
+      ...names.map((f, i) => ({ status: '0x1', transactionHash: '0x' + String(i).padStart(64, '0'), blockNumber: '0x3e8', logs: [{ address: CREATEX, topics: [CREATED, '0x' + '0'.repeat(24) + strip(real[f])] }] })),
+      { status: '0x1', transactionHash: '0x' + 'ab'.repeat(32), blockNumber: '0x3ed', from: v.DEPLOYER.toLowerCase(), to: v.MARKET.toLowerCase(), logs: [] },
+    ],
+  });
+  const r = await run(rec(v.POOL), [], { chainId: 1, pool: v.POOL, tag: 'v1' });
+  assert.equal(r.code, 0, `exit ${r.code}\n${r.err}`);
+  const j = JSON.parse(r.out);
+  assert.equal(j.contracts.pool, v.POOL);
+  assert.equal(j.deployBlock, 0x3ed);
+  const other = await run(rec(suite.pool), [], { chainId: 1, pool: suite.pool, tag: 'v1' });
+  assert.notEqual(other.code, 0);
+  assert.match(other.err, /pool is not the address bought/);
 });
 
 await t('suite-shape.mjs is the script\'s Suite, member for member, and every salt name is one plan predicts', () => {

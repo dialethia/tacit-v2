@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
   fastProof, aloneProof, proofShape, leafOf, nodeOf, batchRoot, batchId, slowProof, slowSpendProof, levelsOf, calldataTokens, txCallBytes, maxTokens,
-  txGasLimit, txGasUsed, MAX_PACKET, FAST_MAX_PROOF, MAX_CALLDATA, TXPOOL_MAX_BYTES, ENVELOPE_BYTES, PROFILE, readFastOff, readVerifier,
+  txGasLimit, txGasUsed, floorGas, forkOf, MAX_PACKET, FAST_MAX_PROOF, MAX_CALLDATA, TXPOOL_MAX_BYTES, ENVELOPE_BYTES, PROFILE, readFastOff, readVerifier,
   batcherSpend, SLOW_MAX_PROOF, FAST, SLOW, ALONE,
 } from '../dapp/pool-v2/dualmode.js';
 import { R } from '../dapp/pool-v2/poseidon2-bls.js';
@@ -608,6 +608,45 @@ function solSlow(proof, pub, accepted, sender, ctx) {
   assert.ok(good(s, nonce, 19), 'two threads: a valid nonce');
   assert.ok(seen.length > 0 && seen.every((t, i) => i === 0 || t > seen[i - 1]), 'progress counts up across threads');
   ok('grind: chunked serial search = unchunked nonce, progress after every chunk; two worker threads report and find a valid nonce');
+}
+
+// ── after Glamsterdam: the floor is by the byte and new storage costs more, read off the head block ──
+{
+  assert.equal(forkOf({ baseFeePerGas: '0x1', requestsHash: '0x' + '00'.repeat(32) }), 'prague');
+  assert.equal(forkOf({ blockAccessListHash: '0x' + '00'.repeat(32) }), 'amsterdam');
+  assert.equal(forkOf({ slotNumber: '0x1' }), 'amsterdam');
+  // figures from go-ethereum's t8n under Amsterdam: a fast spend of 122,948 bytes uses 7,883,672; a slow spend (batch of 1) 1,513,479
+  assert.equal(floorGas(4 * 122_948, { fork: 'amsterdam', bytes: 122_948 }), 7_883_672n);
+  assert.equal(floorGas(122_948, { fork: 'amsterdam', bytes: 122_948 }), 7_883_672n, 'a zero byte costs the same');
+  assert.equal(txGasLimit(4 * 122_948, 2_600_000n, 12_000, { fork: 'amsterdam', bytes: 122_948 }), 7_883_672n);
+  const UNIT = 10n ** 10n, price = relay.pricesOf(10n ** 9n, 10n ** 9n);
+  const info = {
+    chainId: '31337', address: '0x' + '22'.repeat(20), contracts: { pool: '0x' + '5e'.repeat(20) }, assets: { [String(ASSET.ETH)]: { weiPerUnit: String(UNIT) } },
+    gasPriceWei: String(price.gasPriceWei), needPriceWei: String(price.needPriceWei), maxFeeWei: String(price.maxFeeWei), tip: '1000000000', fork: 'amsterdam',
+  };
+  const to = info.contracts.pool, asset = String(ASSET.ETH);
+  const qf = relay.quoteOf(info, { to, asset, mode: 'fast' }, 0);
+  assert.equal(BigInt(qf.gas), 15_000n + 64n * 127_428n, 'quoted at the floor of the largest packet');
+  const lim = relay.limitFor(info, 'pool', 2, 'fast');
+  const tx = { ...fixTx, proof: FIX.proof, relayer: info.address, fee: BigInt(qf.fees[2]) };
+  const data = txCall('transact', tx);
+  const job = relay.checkSubmit(info, { chainId: '31337', to, data });
+  const bytes = (data.length - 2) / 2;
+  assert.equal(job.gasLimit, 15_000n + 64n * BigInt(bytes), 'a real fast spend: its own bytes');
+  assert.ok(job.gasLimit <= lim);
+  // the same fee the old rule would have asked is refused after the fork
+  const before = relay.quoteOf({ ...info, fork: 'prague' }, { to, asset, mode: 'fast' }, 0);
+  assert.throws(() => relay.checkSubmit(info, { chainId: '31337', to, data: txCall('transact', { ...tx, fee: BigInt(before.fees[2]) }) }), /no longer covers the gas/);
+  // a node's estimate just over the floor is the floor, not execution; the limit is never under the estimate
+  const est = job.gasLimit + job.gasLimit / 100n;
+  assert.equal(relay.limitFor(info, 'pool', 2, 'fast', { tokens: job.tokens, bytes, estimate: est }), est);
+  // a slow spend's table figure holds the new storage
+  assert.ok(relay.limitFor(info, 'pool', 2, 'slow') >= 1_513_479n);
+  // the wallet's own ceiling still covers the quote
+  const own = feeCeilingWei(10n ** 9n, ceilingGas('transact', { layout: 'dual', fork: 'amsterdam' })) / UNIT;
+  assert.ok(own >= BigInt(qf.fees[2]), 'the ceiling is above the relayer\'s quote');
+  assert.ok(BigInt(relay.simGas(info, 'pool', 2, 'fast')) >= 15_000n + 64n * 127_428n, 'a simulation is never under the floor');
+  ok('after Glamsterdam: fork read off the block, floor by the byte, new storage priced, the wallet ceiling covers the quote');
 }
 
 console.log(`pool-v2 dualmode: ${n} checks passed`);

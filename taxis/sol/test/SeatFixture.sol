@@ -79,6 +79,7 @@ abstract contract SeatFixture {
 
     address constant SEATS_AT = address(0x5EA75);
     address constant HOUSE = address(0x40FE);
+    address constant STEWARD = address(0x57E3);
     address constant HOUSE_MAKER = address(0xA000);
     address constant ALICE = address(0xa11ce);
     address constant BOB = address(0xb0b);
@@ -126,6 +127,7 @@ abstract contract SeatFixture {
         (uint256 most, uint256 least) = shape();
         t = SeatTerms({
             deposit: DEPOSIT,
+            steward: STEWARD,
             drawn: most,
             least: least,
             perEpoch: 4,

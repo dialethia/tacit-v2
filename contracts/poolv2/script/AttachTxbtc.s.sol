@@ -59,12 +59,12 @@ contract AttachTxbtc is Script {
         console2.log("pool asset id", adapter.asset());
     }
 
-    /// @notice Off a test chain `pool` is the suite's own: the CREATE3 address DeployPoolV2 lands "pool" at for `deployer` and
+    /// @notice Off a test chain `pool` is the suite's own: the address DeployPoolV2 lands the pool at for `deployer` and
     ///         `tag`. `sameCode` leaves immutables out, so a pool of this build with another verifier, hasher or asset list
     ///         would pass it; that address is the deployer's alone.
     function requireSuitePool(DeployPoolV2 suite, address pool, address deployer, string memory tag) public view {
         require(
-            suite.isTestChain(block.chainid) || pool == suite.predict(deployer, suite.saltOf(deployer, tag, "pool")),
+            suite.isTestChain(block.chainid) || pool == suite.poolAddress(deployer, tag),
             "POOL_V2 is not the suite's pool (a live chain takes no other)"
         );
     }

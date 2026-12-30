@@ -125,7 +125,7 @@ contract TaxisSeatDrawTest is SeatFixture {
         TaxisSeatDraw d = new TaxisSeatDraw(ISeats(SEATS_AT), g, ISeatToken(t), s);
         require(d.DRAWN() == 15 && d.LEAST() == 15 && d.BENCH() == 1 && d.LIST_BLOCKS() == 2 * SHARE_BLOCKS, "as given");
         require(d.OPEN() == 1 && d.SHARE_BLOCKS() == SHARE_BLOCKS && d.TRIES() == 32, "as given");
-        require(d.DEPOSIT() == DEPOSIT && d.PER_EPOCH() == 4 && d.CHECK_VKEY() == CHECK_VKEY && d.GATE() == g, "as given");
+        require(d.askDeposit() == DEPOSIT && d.PER_EPOCH() == 4 && d.CHECK_VKEY() == CHECK_VKEY && d.GATE() == g, "as given");
         require(address(d.SEATS()) == SEATS_AT && address(d.TOKEN()) == t && d.SPAN() == 800, "as given");
     }
 

@@ -11,6 +11,7 @@ Tacit V2 launches as a public production alpha with real funds, observed in the 
 
 This file is the map: what each folder is, what checks it on chain, how to build and test it, and where its pinned values are.
 [`TESTING.md`](TESTING.md) records the rehearsals run in the open ahead of the alpha: the deployment, a round trip through the bridge, and a full-size txBTC lethe on Sepolia and signet.
+[`DEPLOYMENTS.md`](DEPLOYMENTS.md) lists the alpha's contract addresses on Ethereum mainnet.
 [`SOURCES.md`](SOURCES.md) says which repository and commit every file was taken from.
 
 ## The map

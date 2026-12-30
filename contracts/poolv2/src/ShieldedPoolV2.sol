@@ -28,14 +28,13 @@ interface IPoolV2Verifier {
 }
 
 /// @title ShieldedPoolV2
-/// @notice A shielded pool with no owner: no admin, pause, upgrade or retire. ETH is listed at construction (v1's tETH id).
-///         txBTC is listed in one of two ways, and a pool has one of them, since a token is listed once. At construction,
-///         under id 5, when the deploy script is given the txBTC gate (POOL_V2_TAXIS_GATE). Or later through `register`,
-///         under the id derived from the token like any ERC-20's, when the pool is deployed without txBTC
-///         (POOL_V2_NO_TAXIS: script/AttachTxbtc.s.sol lists the token once its gate is live, and asset 5 does not exist in
-///         such a pool). Any other plain ERC-20 is listed by anyone with
-///         `register`, the way v1's `registerWrappedAuto` lists one: its id and unit are derived from the token, never chosen
-///         by the caller, and a listing can never be changed or removed.
+/// @notice A shielded pool with no owner: no admin, pause, upgrade or retire. The verifier and the hasher are fixed at
+///         construction, so nothing can replace either.
+///
+///         The constructor lists the assets it is given; the deploy script gives ETH under v1's tETH id, and txBTC under
+///         id 5 when it is given the txBTC gate. Any other ERC-20, and txBTC in a pool deployed without it, is listed by
+///         anyone with `register`, the way v1's `registerWrappedAuto` lists one: its id and unit are derived from the token, never chosen
+///         by the caller. A listing can never be changed or removed.
 ///
 ///         A note is a leaf h3(LEAF; asset, v, inner) in one depth-32 tree shared by every asset, v in units (< 2^64).
 ///         `shield` takes units of an asset from anyone, any contract included, and inserts the leaf it computes from
@@ -54,7 +53,11 @@ interface IPoolV2Verifier {
 ///         Listed ERC-20s must be plain: exact transfers, no rebasing, no pause or blocklist, no upgrade. A token that can
 ///         change a balance or freeze the pool's address leaves `held` above the balance the pool holds (the last to exit is
 ///         short) or freezes every exit of that asset. `held` is kept per asset, so such a token harms only the holders of its
-///         own notes. `shield` refuses a token whose balance does not rise by exactly the amount sent (ShortArrival).
+///         own notes. Nothing checks a token at listing for any of this; `shield` only refuses a transfer that does not raise
+///         the pool's balance by exactly the amount (ShortArrival).
+///
+///         Tokens or ether that reach the pool other than through `shield` or `shieldMany` belong to no note and cannot be
+///         taken out.
 ///
 ///         There is no deposit cap: what the pool holds for an asset is bounded only by what people shield. Each note's
 ///         value is below 2^64 units and the proof keeps every spend within the notes it names, so no spend can pay out
@@ -73,9 +76,9 @@ contract ShieldedPoolV2 {
     uint256 internal constant TAG_LEAF = 3;
 
     struct AssetConfig {
-        uint256 id; // non-zero, below R; ETH: v1's tETH id (0x3cba71e1...126f34), txBTC: 5 when listed at construction. Starfish V2 has its own ids (V2DepositRouter maps them)
+        uint256 id; // non-zero, below R. The deploy script's: ETH is v1's tETH id (0x3cba71e1...126f34), txBTC is 5. Starfish V2 has its own ids (V2DepositRouter maps them)
         address token; // address(0) = ETH
-        uint256 unit; // base units (wei for ETH) per note unit; non-zero and below 2^64; ETH: 1e10; txBTC: 1
+        uint256 unit; // base units (wei for ETH) per note unit; non-zero and below 2^64. The deploy script's: ETH 1e10, txBTC 1
     }
 
     /// The memory form of `Stored`.
@@ -126,8 +129,8 @@ contract ShieldedPoolV2 {
     mapping(uint256 => bool) public knownRoot;
     /// The newest root.
     uint256 public root;
-    /// Leaf position of the next pair: even, and 2 more after every insertion. A `shield` puts its leaf in the left position of
-    /// its pair and leaves the right one 0.
+    /// Leaf position of the next pair: even, and 2 more after every insertion. A deposit (`shield`, `shieldMany`) puts its leaf
+    /// in the left position of its pair and leaves the right one 0.
     uint256 public nextIndex;
     /// _frontier[l] = the newest full left subtree's root at level l (1..31; slot 0 is unused).
     uint256[DEPTH] internal _frontier;
@@ -331,7 +334,8 @@ contract ShieldedPoolV2 {
     /// @notice Shields `units` of `asset` into a note h3(LEAF; asset, units, inner) at the left position of the next pair, and
     ///         returns that position. Anyone may call it, any contract included: ETH comes as msg.value (exactly
     ///         units * unit), a token is pulled from msg.sender and the pool's balance of it must rise by exactly units * unit
-    ///         (else ShortArrival). `units` must be non-zero and `inner` below R. `memo` is empty or MEMO_BYTES long.
+    ///         (else ShortArrival). `units` must be non-zero and `inner` below R. `memo` is empty or MEMO_BYTES long. Reverts
+    ///         `TreeFull` when the tree has no free pair and `Locked` while another call into the pool runs.
     function shield(uint256 asset, uint64 units, uint256 inner, bytes calldata memo)
         external
         payable
@@ -366,7 +370,8 @@ contract ShieldedPoolV2 {
     ///         memos have their lengths, each address that is paid is not address(0), this pool or the asset's token, the
     ///         proof verifies, and, when there are outputs, the tree has a free pair (`TreeFull`); a call made while another
     ///         call into the pool runs reverts `Locked`. The nullifiers are marked spent and the outputs inserted before `exit`
-    ///         is paid to `recipient` and `fee` to `relayer`.
+    ///         is paid to `recipient` and `fee` to `relayer`; a payment that fails reverts the whole spend. A spend with no
+    ///         outputs inserts nothing and publishes no root.
     function transact(Transaction calldata t) external locked { _spend(t, true); }
 
     /// @notice Runs 1 to 8 pure payments (a `transact` with no exit and no fee) in one call, and publishes one root for all of them.
@@ -382,14 +387,15 @@ contract ShieldedPoolV2 {
     ///      immutable hasher and verifier, so no payout or callback can observe a tree that is half way through the batch. A batch
     ///      of n payments needs n free pairs in the tree: see `_carry` for the last one. A payment whose `caller` is address(0)
     ///      can also be submitted on its own by anyone, which spends its nullifiers and makes the batch revert `Spent`; an
-    ///      aggregator names itself as `caller` in every payment.
+    ///      aggregator names itself as `caller` in every payment. Eight is the contract's bound: the gas a transaction may use
+    ///      can allow fewer (a fast proof's calldata alone is large).
     function payMany(Transaction[] calldata ts) external locked {
         require(ts.length != 0 && ts.length <= 8);
 
-        for(uint256 i; i<ts.length; ++i) {
-            Transaction calldata t=ts[i];
-            require(t.exit==0 && t.fee==0 && (t.out[0]!=0 || t.out[1]!=0));
-            _spend(t,i+1==ts.length);
+        for (uint256 i; i < ts.length; ++i) {
+            Transaction calldata t = ts[i];
+            require(t.exit == 0 && t.fee == 0 && (t.out[0] != 0 || t.out[1] != 0));
+            _spend(t, i + 1 == ts.length);
         }
     }
 
@@ -400,30 +406,34 @@ contract ShieldedPoolV2 {
     ///      after the whole batch. The three arrays have the same length n, 1 <= n <= 8; every item has non-zero `units`, an
     ///      `inner` below R and a memo of exactly MEMO_BYTES (unlike `shield`, an empty memo is refused); `msg.value` is exactly
     ///      (the sum of `units`) * the asset's unit. Any failed check reverts the whole call; the checks of the batch are bare
-    ///      `require`s (the revert carries no data), except `UnknownAsset` and the `TreeFull` of the tree. Only static calls to the
+    ///      `require`s (the revert carries no data), except `UnknownAsset`, `Locked` and the `TreeFull` of the tree. Only static calls to the
     ///      immutable hasher leave the pool, and ether only comes in. A batch of n deposits needs n free pairs in the tree: see
     ///      `_carry` for the last one.
-    function shieldMany(uint256 asset,uint64[] calldata units,uint256[] calldata inners,bytes[] calldata memos) external payable locked {
-        Asset memory a=_asset(asset);
-        uint256 n=units.length;
-        require(a.token==address(0) && n>0 && n<=8 && n==inners.length && n==memos.length);
+    function shieldMany(uint256 asset, uint64[] calldata units, uint256[] calldata inners, bytes[] calldata memos)
+        external
+        payable
+        locked
+    {
+        Asset memory a = _asset(asset);
+        uint256 n = units.length;
+        require(a.token == address(0) && n > 0 && n <= 8 && n == inners.length && n == memos.length);
         uint256 total;
-        for(uint256 i; i<n; ++i){
-            require(units[i]!=0 && inners[i]<R && memos[i].length==MEMO_BYTES);
-            total+=units[i];
-            _oneDeposit(asset,units[i],inners[i],memos[i],i+1==n);
+        for (uint256 i; i < n; ++i) {
+            require(units[i] != 0 && inners[i] < R && memos[i].length == MEMO_BYTES);
+            total += units[i];
+            _oneDeposit(asset, units[i], inners[i], memos[i], i + 1 == n);
         }
-        require(msg.value==total*a.unit);
-        held[asset]+=total;
+        require(msg.value == total * a.unit);
+        held[asset] += total;
     }
 
     /// @dev One deposit of `shieldMany`, already checked by it: the note h3(LEAF; asset, units, inner) goes in with `_insert` when
     ///      `publish` (the last deposit of the call, which records the call's one root) and with `_carry` otherwise, and `Shielded`
     ///      is emitted with the index of its pair, as `shield` does.
-    function _oneDeposit(uint256 asset,uint64 units,uint256 inner,bytes calldata memo,bool publish) private {
-        uint256 leaf=hasher.h3(TAG_LEAF,asset,units,inner);
-        uint256 idx=publish?_insert(leaf,0):_carry(leaf,0);
-        emit Shielded(asset,msg.sender,leaf,idx,units,inner,memo);
+    function _oneDeposit(uint256 asset, uint64 units, uint256 inner, bytes calldata memo, bool publish) private {
+        uint256 leaf = hasher.h3(TAG_LEAF, asset, units, inner);
+        uint256 index = publish ? _insert(leaf, 0) : _carry(leaf, 0);
+        emit Shielded(asset, msg.sender, leaf, index, units, inner, memo);
     }
 
     /// @dev `_insert` without the root, for every item of a batch but the last: puts the pair (left, right) at `nextIndex`, moves
@@ -434,22 +444,22 @@ contract ShieldedPoolV2 {
     ///      than `_insert` (index >= 2^32 - 1, that is, a full tree): a carried pair on the tree's last pair would climb to level 32,
     ///      past the last slot of `_frontier`, and the item after it, the one that publishes, would have no pair left. So the last
     ///      pair of the tree can only be filled by a `shield`, a `transact`, or the last item of a batch.
-    function _carry(uint256 left,uint256 right) internal returns(uint256 index){
-        index=nextIndex;
-        if(index >= (1<<DEPTH)-2) revert TreeFull();
-        uint256 node=hasher.h2(0,left,right);
-        uint256 level=1;
-        while((index>>level)&1!=0){
-            node=hasher.h2(0,_frontier[level],node);
+    function _carry(uint256 left, uint256 right) internal returns (uint256 index) {
+        index = nextIndex;
+        if (index >= (1 << DEPTH) - 2) revert TreeFull();
+        uint256 node = hasher.h2(0, left, right);
+        uint256 level = 1;
+        while ((index >> level) & 1 != 0) {
+            node = hasher.h2(0, _frontier[level], node);
             ++level;
         }
-        _frontier[level]=node;
-        nextIndex=index+2;
+        _frontier[level] = node;
+        nextIndex = index + 2;
     }
 
     /// @dev One spend as `transact` and `payMany` run it. Every state change comes before the first payout. `publish` sends the
     ///      outputs in with `_insert` (which records the root) or, for a batch item that is not the last, with `_carry`.
-    function _spend(Transaction calldata t,bool publish) internal {
+    function _spend(Transaction calldata t, bool publish) internal {
         Asset memory a = _asset(t.asset);
         if (t.caller != address(0) && msg.sender != t.caller) revert NotCaller();
         if (!knownRoot[t.root]) revert UnknownRoot();
@@ -473,14 +483,13 @@ contract ShieldedPoolV2 {
 
         uint256 publicOut = uint256(t.exit) + t.fee;
 
-        uint256[8] memory pub =
-            [t.root, t.asset, nf0, nf1, t.out[0], t.out[1], publicOut, extHashOf(t)];
+        uint256[8] memory pub = [t.root, t.asset, nf0, nf1, t.out[0], t.out[1], publicOut, extHashOf(t)];
         if (!verifier.verifyProof(t.proof, pub)) revert InvalidProof();
 
         // A valid proof conserves value, so held covers it; checked arithmetic reverts if it ever did not.
         if (publicOut != 0) held[t.asset] -= publicOut;
 
-        _outputs(t,publish);
+        _outputs(t, publish);
         if (publicOut != 0) {
             emit Exited(t.asset, t.recipient, t.exit, t.relayer, t.fee, t.caller, t.exitData);
             address token = a.token;
@@ -491,11 +500,10 @@ contract ShieldedPoolV2 {
 
     /// @dev Inserts the outputs when there are any (with `_insert` when `publish`, else `_carry`) and logs `Transacted`. Its `index`
     ///      is the left output's position, or the current `nextIndex` when both outputs are 0.
-    function _outputs(Transaction calldata t,bool publish) private {
+    function _outputs(Transaction calldata t, bool publish) private {
         uint256 index = nextIndex;
         if (t.out[0] != 0 || t.out[1] != 0) index = publish ? _insert(t.out[0], t.out[1]) : _carry(t.out[0], t.out[1]);
         emit Transacted(t.asset, t.nf[0], t.nf[1], t.out[0], t.out[1], index, t.memo0, t.memo1);
-
     }
 
     // ─────────────────────────── internals ───────────────────────────

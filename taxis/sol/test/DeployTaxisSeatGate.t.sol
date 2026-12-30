@@ -101,7 +101,7 @@ contract DeployTaxisSeatGateTest {
         require(g.makerCount() == 2 && g.makers(0) == address(draw) && g.makers(1) == address(1), "makers");
         require(address(draw.SEATS()) == SEATS_AT && address(draw.TOKEN()) == address(g.feeToken()), "seats and token");
         require(draw.SPAN() == LiveSeats.SPAN && draw.DRAWN() == 3 && draw.LEAST() == 2, "members");
-        require(draw.DEPOSIT() == 60e18 && draw.PER_EPOCH() == 3 && draw.BENCH() == 3 && draw.OPEN() == 6, "terms");
+        require(draw.askDeposit() == 60e18 && draw.PER_EPOCH() == 3 && draw.BENCH() == 3 && draw.OPEN() == 6, "terms");
         require(draw.SHARE_BLOCKS() == 200 && draw.LIST_BLOCKS() == 500 && draw.CHECK_VKEY() == bytes32(uint256(9)), "windows");
         // the same values check the landed one, and another value does not
         h.setGate(gate);
@@ -202,13 +202,13 @@ contract DeployTaxisSeatGateTest {
         DeployTaxisSeatGate s = new DeployTaxisSeatGate();
         vm.chainId(1);
         require(s.pin("DRAWN") == 5 && s.pin("LEAST") == 1 && s.pin("PER_EPOCH") == 4, "members");
-        require(s.pin("DEPOSIT") == 50e18 && s.pin("BENCH") == 9 && s.pin("OPEN") == 4, "pay, bench and work");
+        require(s.pin("DEPOSIT") == 25e18 && s.pin("BENCH") == 9 && s.pin("OPEN") == 4, "pay, bench and work");
         require(s.pin("SHARE_BLOCKS") == 3600 && s.pin("LIST_BLOCKS") == 14_400, "windows");
         require(s.pin("SIZE") == 100_000_000, "a lock's largest size");
         uint64[] memory less = s.smallerSizes();
         require(less.length == 4 && less[0] == 10_000_000 && less[1] == 1_000_000, "the smaller sizes");
         require(less[2] == 100_000 && less[3] == 10_000, "and the two smallest");
-        require(s.pin("PER_DAY") == 30 && s.pin("MIN_FEE") == 20e18, "gate");
+        require(s.pin("PER_DAY") == 30 && s.pin("MIN_FEE") == 10e18, "gate");
         require(s.pin("KIND") == 2 && s.pin("LOCK_VERSION") == 1 && s.pin("HORIZON") == 1_893_456_000, "version");
         require(s.pin("CONFIRMATIONS") == 6 && s.pin("DELAY") == 300, "depth");
         require(s.pin("MINT_WAIT") == 6 hours && s.pin("MINT_CONFIRMATIONS") == 12, "issue");
@@ -238,7 +238,7 @@ contract DeployTaxisSeatGateTest {
         require(TaxisSeatGate(gate).sizeCount() == 5 && TaxisSeatGate(gate).sizes(1) == 10_000_000, "and its second size");
         require(TaxisSeatGate(gate).sizes(2) == 1_000_000 && TaxisSeatGate(gate).sizes(3) == 100_000, "its third and fourth");
         require(TaxisSeatGate(gate).sizes(4) == 10_000, "and its smallest");
-        require(draw.DRAWN() == 5 && draw.LEAST() == 1 && draw.PER_EPOCH() == 4 && draw.DEPOSIT() == 50e18, "the draw's");
+        require(draw.DRAWN() == 5 && draw.LEAST() == 1 && draw.PER_EPOCH() == 4 && draw.askDeposit() == 25e18, "the draw's");
         require(draw.BENCH() == 9 && draw.SHARE_BLOCKS() == 3600 && draw.LIST_BLOCKS() == 14_400, "the windows");
         require(draw.OPEN() == 4 && draw.TRIES() == 32, "work and looks");
     }

@@ -10,7 +10,8 @@ import {TaxisArt} from "taxis-vault/TaxisArt.sol";
 
 /// @notice Deploys the txBTC gate whose locks are made by the house's maker and makers drawn from staked seats:
 ///         `TaxisSeatDraw`, `TaxisLocks`, `TaxisSeatGate` and `TaxisArt`, in that order, from four consecutive nonces of the deployer.
-///         None has an owner or a setter: everything is fixed here.
+///         None has an owner. Everything is fixed here but two amounts, the deposit and the least fee, which one role, the
+///         steward, can lower and never raise or set to zero (`TaxisSeatDraw.steward`).
 ///
 ///         The gate's own values (relay, size, fees, vkey, words and the rest) come as in `DeployTaxisWeGate`, with kind 2 and
 ///         lock version 1 only. Its makers are not read from anywhere: they are the draw, whose address is predicted from
@@ -23,6 +24,7 @@ import {TaxisArt} from "taxis-vault/TaxisArt.sol";
 ///           PER_EPOCH                 locks asked for in one epoch of the seats contract (800 blocks): 4, about 36 a day
 ///           DEPOSIT                   what asking leaves, in wei of TAC: the makers' pay once the listed lock is reserved,
 ///                                     or LIST_BLOCKS after it is listed
+///           STEWARD                   the first steward: on mainnet the ops multisig (`stewardPin`)
 ///           SIZE_2 to SIZE_5          the four sizes a lock may be of below SIZE, falling: 1, 0.1, 0.01, 0.001 and
 ///                                     0.0001 BTC in all, one class of the vault
 ///           OPEN                      the most locks a drawn holder is at work on at once: 4
@@ -32,7 +34,7 @@ import {TaxisArt} from "taxis-vault/TaxisArt.sol";
 ///         These have their values in `pin`, set 2026-12-27: the deposit rests on the price of TAC on 2026-12-25, and the
 ///         two windows on how long a maker takes to make a full-size file and to check the others' (on a machine of 128
 ///         threads a full-size file took 1 h 47 min to make, its check proof 56 min and 106 GiB, and the check of it that
-///         another maker runs 48 min and 84 GiB). Nothing here can change once deployed. The pool's deploy holds a gate
+///         another maker runs 48 min and 84 GiB). Of these only the deposit can change once deployed, and only downwards. The pool's deploy holds a gate
 ///         to the same values (`seatValues` in contracts/poolv2/script/DeployPoolV2.s.sol), so a value changed here is
 ///         changed there too. The check key is `CHECK_VKEY_PIN` and the encoder words are `wordsPin`. The header relay
 ///         is empty: the run refuses that off a test chain.
@@ -123,20 +125,20 @@ contract DeployTaxisSeatGate is DeployTaxisWeGate {
         if (n == keccak256("FEE_DOUBLING")) return 1 days;
         if (n == keccak256("FEE_STEP")) return 2880;
         // a lock of 1 BTC, 0.1, 0.01, 0.001 or 0.0001; at most 30 locks issued in 24 hours (30 BTC a day if every one is
-        // of the largest size), and a reservation from 20 TAC
+        // of the largest size), and a reservation from 10 TAC
         if (n == keccak256("SIZE")) return 100_000_000;
         if (n == keccak256("SIZE_2")) return 10_000_000;
         if (n == keccak256("SIZE_3")) return 1_000_000;
         if (n == keccak256("SIZE_4")) return 100_000;
         if (n == keccak256("SIZE_5")) return 10_000;
         if (n == keccak256("PER_DAY")) return 30;
-        if (n == keccak256("MIN_FEE")) return 20e18;
-        // the house's maker and one to five drawn; four asked for an epoch; 50 TAC to the makers of a listed lock, paid
+        if (n == keccak256("MIN_FEE")) return 10e18;
+        // the house's maker and one to five drawn; four asked for an epoch; 25 TAC to the makers of a listed lock, paid
         // at its reservation or LIST_BLOCKS after it is listed
         if (n == keccak256("DRAWN")) return 5;
         if (n == keccak256("LEAST")) return 1;
         if (n == keccak256("PER_EPOCH")) return 4;
-        if (n == keccak256("DEPOSIT")) return 50e18;
+        if (n == keccak256("DEPOSIT")) return 25e18;
         // a drawn holder is at work on four locks at most; epochs of 800 blocks: about a day out of the draw a failed lock
         if (n == keccak256("OPEN")) return 4;
         if (n == keccak256("BENCH")) return 9;
@@ -175,8 +177,15 @@ contract DeployTaxisSeatGate is DeployTaxisWeGate {
         }
     }
 
+    /// The first steward: on Ethereum the ops multisig (contracts/deployments/1.json `engineAdmin`).
+    function stewardPin() public view virtual returns (address) {
+        return block.chainid == 1 ? 0x006CD14F36F65eCbB29b2519cCBe63A0DC8549F2 : address(0);
+    }
+
     function terms() public view returns (SeatTerms memory t) {
         t.deposit = _set("DEPOSIT");
+        t.steward = _addr("TAXIS_STEWARD", stewardPin());
+        require(t.steward != address(0) || isTestChain(block.chainid), "no steward: off the test chains one is pinned");
         t.drawn = _set("DRAWN");
         t.least = _set("LEAST");
         t.perEpoch = _set("PER_EPOCH");
@@ -239,7 +248,8 @@ contract DeployTaxisSeatGate is DeployTaxisWeGate {
         _log("seats drawn at least", s.draw.LEAST());
         _log("asked for in an epoch at most", s.draw.PER_EPOCH());
         _log("locks a holder is at work on at most", s.draw.OPEN());
-        _log("deposit (wei)", s.draw.DEPOSIT());
+        _log("deposit (wei)", s.draw.askDeposit());
+        _log("steward", s.draw.steward());
         _log("bench (epochs)", s.draw.BENCH());
         _log("share blocks", s.draw.SHARE_BLOCKS());
         _log("list blocks", s.draw.LIST_BLOCKS());
@@ -266,7 +276,8 @@ contract DeployTaxisSeatGate is DeployTaxisWeGate {
         ISeats seats_ = seats();
         require(address(s.draw.SEATS()) == address(seats_), "draw seats");
         require(s.draw.SPAN() == seats_.SLOT_BLOCKS() * seats_.EPOCH_SLOTS(), "draw epoch");
-        require(s.draw.DEPOSIT() == t.deposit && s.draw.PER_EPOCH() == t.perEpoch && s.draw.BENCH() == t.bench, "draw terms");
+        require(s.draw.steward() == t.steward && s.draw.nextSteward() == address(0), "steward");
+        require(s.draw.askDeposit() == t.deposit && s.draw.PER_EPOCH() == t.perEpoch && s.draw.BENCH() == t.bench, "draw terms");
         require(s.draw.OPEN() == t.open, "draw open locks");
         require(s.draw.DRAWN() == t.drawn && s.draw.LEAST() == t.least, "draw members");
         require(s.draw.SHARE_BLOCKS() == t.shareBlocks && s.draw.LIST_BLOCKS() == t.listBlocks, "draw windows");

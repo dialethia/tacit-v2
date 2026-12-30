@@ -209,9 +209,9 @@ at real size, on one core), so a bad proof is only refused after that. A toy loc
 
 | Step | Command | Needs | Prints |
 |---|---|---|---|
-| 1. Ask | `ask.sh` | `KEY_FILE`; 50 TAC (the deposit) | the epoch and place, and the block the lock is drawn from |
+| 1. Ask | `ask.sh` | `KEY_FILE`; 25 TAC (the deposit; `askDeposit()`) | the epoch and place, and the block the lock is drawn from |
 | 2. Wait | `lock-state.sh <seed>` | the seed, from `draw.sh` or the `Drawn` event | the lock's state: wait for `listed` |
-| 3. Reserve | `reserve.sh <output key> <sats>` | `KEY_FILE`; the fee in TAC (20 at least) | the reservation as the chain holds it |
+| 3. Reserve | `reserve.sh <output key> <sats>` | `KEY_FILE`; the fee in TAC (`minFee()` at least: 10 at first) | the reservation as the chain holds it |
 | 4. See what to pay | `pay-info.sh <output key> <bc\|tb\|bcrt>` | (reads only) | the address, the exact satoshis, the OP_RETURN script |
 | 5. Pay | `pay-bitcoind.sh <output key> <bc\|tb\|bcrt>` | `BITCOIN_CLI`: a Bitcoin Core wallet; optional `CHANGE_ADDRESS` and `FEE_RATE` (sat/vB, for a wallet with no fee estimate) | the txid |
 

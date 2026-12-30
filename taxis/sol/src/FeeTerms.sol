@@ -7,8 +7,8 @@ interface IFeeToken {
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
 }
 
-/// what a reservation costs, as deployed (see `TaxisWeGate.fee`): the constructor stores every field as an immutable, so
-/// nothing, and nobody, changes the token or the terms afterwards
+/// what a reservation costs, as deployed (see `TaxisWeGate.fee`). The token, `doubling` and `step` are fixed for good.
+/// `minFee` is where the least fee starts: only a seat gate's steward can lower it, never raise it or set it to zero
 struct FeeTerms {
     address token; // TAC
     uint96 minFee; // the fee when nobody has reserved for a while

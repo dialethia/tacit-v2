@@ -85,7 +85,7 @@ contract DeployTaxisWeGate {
     /// Bitcoin mainnet's genesis block hash, in the order explorers show it. The class of the gate is of that network.
     bytes32 internal constant GENESIS_PIN = 0x000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f;
     /// The Bitcoin header relay, one with `canonicalSince`. Checked for code and for that function at run time.
-    address internal constant HEADER_RELAY_PIN = address(0);
+    address internal constant HEADER_RELAY_PIN = 0x0000000000024B36941acB26F3a1B23049189947;
     /// The TAC ERC-20 on Ethereum mainnet (contracts/deployments/1.json tacToken).
     address internal constant TAC_PIN = 0xA1313eb9f3A445606D9583bcAc3ebeB56a858279;
     /// The gate program's SP1 key: the `vkey` of taxis/gate/mainnet-pin.json, which taxis/gate/build-mainnet.sh rebuilds

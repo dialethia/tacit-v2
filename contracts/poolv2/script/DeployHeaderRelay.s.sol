@@ -4,6 +4,7 @@ pragma solidity 0.8.39;
 import {Script, console2} from "forge-std/Script.sol";
 import {BitcoinHeaderRelay, BitcoinHeaderRelayBase} from "../src/BitcoinHeaderRelay.sol";
 import {RelayPinned} from "./RelayPinned.sol";
+import {VanitySalts} from "./VanitySalts.sol";
 import {ICreateX} from "./DeployPoolV2.s.sol";
 
 /// @notice Deploys the pool v2 Bitcoin header relay (`BitcoinHeaderRelay`) through CreateX's CREATE3, on a salt permissioned to
@@ -67,6 +68,8 @@ contract DeployHeaderRelay is Script {
     /// The relay's salt: permissioned to `deployer` (bytes 0..19 = the deployer, byte 20 = 0x00, so only the deployer can deploy on it
     /// and no chain id is in it), then the first 11 bytes of keccak256("tacit.pool-v2.<tag>.header-relay").
     function saltOf(address deployer, string memory tag) public pure returns (bytes32) {
+        bytes32 mined = VanitySalts.of_(deployer, tag, "header-relay");
+        if (mined != bytes32(0)) return mined;
         return bytes32(abi.encodePacked(deployer, bytes1(0), bytes11(keccak256(bytes(string.concat("tacit.pool-v2.", tag, ".header-relay"))))));
     }
 

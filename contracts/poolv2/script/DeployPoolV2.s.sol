@@ -2,6 +2,7 @@
 pragma solidity 0.8.39;
 
 import {RelayPinned} from "./RelayPinned.sol";
+import {VanitySalts} from "./VanitySalts.sol";
 import {console2} from "forge-std/Script.sol";
 import {ArtifactCode} from "./ArtifactCode.sol";
 import {CodePins} from "./CodePins.sol";
@@ -281,6 +282,8 @@ contract DeployPoolV2 is ZkStack {
 
     /// The salt of one contract of the suite: permissioned to `deployer`, no chain id in it.
     function saltOf(address deployer, string memory tag, string memory name) public pure returns (bytes32) {
+        bytes32 mined = VanitySalts.of_(deployer, tag, name);
+        if (mined != bytes32(0)) return mined;
         return bytes32(
             abi.encodePacked(deployer, bytes1(0), bytes11(keccak256(bytes(string.concat("tacit.pool-v2.", tag, ".", name)))))
         );
@@ -296,6 +299,12 @@ contract DeployPoolV2 is ZkStack {
         return address(uint160(uint256(keccak256(abi.encodePacked(hex"d694", proxy, hex"01")))));
     }
 
+    /// Where the suite's pool is: the address bought on the vanity market for the mainnet suite, a CREATE3 one otherwise.
+    function poolAddress(address deployer, string memory tag) public view returns (address) {
+        address bought = VanitySalts.boughtPool(deployer, tag);
+        return bought != address(0) ? bought : predict(deployer, saltOf(deployer, tag, "pool"));
+    }
+
     function plan(address deployer, string memory tag) public view returns (Suite memory s) {
         s.deployer = deployer;
         s.hasher = predict(deployer, saltOf(deployer, tag, "hasher"));
@@ -306,7 +315,7 @@ contract DeployPoolV2 is ZkStack {
         s.garnish = predict(deployer, saltOf(deployer, tag, "garnish"));
         s.verifier = predict(deployer, saltOf(deployer, tag, "verifier"));
         s.sp1Verifier = predict(deployer, saltOf(deployer, tag, "sp1-verifier"));
-        s.pool = predict(deployer, saltOf(deployer, tag, "pool"));
+        s.pool = poolAddress(deployer, tag);
         s.escrow = predict(deployer, saltOf(deployer, tag, "escrow"));
         s.swapRouter = predict(deployer, saltOf(deployer, tag, "swap-router"));
         s.boxes = predict(deployer, saltOf(deployer, tag, "boxes"));
@@ -419,6 +428,10 @@ contract DeployPoolV2 is ZkStack {
         }
 
         heldToCodePins();
+        // before anything is sent: a bought pool address is only good while the deployer holds its token
+        if (s.pool.code.length == 0 && s.pool == VanitySalts.boughtPool(deployer, tag)) {
+            require(VanitySalts.MARKET.ownerOf(VanitySalts.POOL_ID) == deployer, "the deployer does not hold the pool address");
+        }
 
         vm.startBroadcast(deployer);
         // slow mode's verifier entry first: DualMode's constructor pins the stream's code hash (and `_land2Zk` its address)
@@ -442,11 +455,10 @@ contract DeployPoolV2 is ZkStack {
             "verifier",
             dualInit(s, verifierRuntime)
         );
-        _land(
+        _landPool(
             s.pool,
             deployer,
             tag,
-            "pool",
             abi.encodePacked(type(ShieldedPoolV2).creationCode, abi.encode(s.verifier, s.hasher, assets))
         );
         _land(s.escrow, deployer, tag, "escrow", abi.encodePacked(type(SwapEscrow).creationCode, abi.encode(s.pool)));
@@ -645,6 +657,17 @@ contract DeployPoolV2 is ZkStack {
         require(got == want, string.concat(name, ": landed at an address other than predicted"));
     }
 
+    /// The pool: through the vanity market at its bought address (the market creates it in one transaction), else `_land`.
+    function _landPool(address want, address deployer, string memory tag, bytes memory init) internal {
+        if (want != VanitySalts.boughtPool(deployer, tag)) return _land(want, deployer, tag, "pool", init);
+        if (want.code.length != 0) {
+            console2.log("already landed:", "pool", want);
+            return;
+        }
+        VanitySalts.MARKET.deploy(VanitySalts.POOL_ID, init);
+        require(want.code.length != 0, "pool: the market left no code at its address");
+    }
+
     /// txBTC as the pool lists it: the gate, its NFT lock and vault, the gate's class, and the vault's wrapper token for that
     /// class (asset 5's token).
     struct Txbtc {
@@ -772,7 +795,7 @@ contract DeployPoolV2 is ZkStack {
         _is(gate, "MINT_CONFIRMATIONS()", 12);
         _is(gate, "HORIZON()", 1_893_456_000);
         _is(gate, "feeToken()", uint160(TAC));
-        _is(gate, "minFee()", 20e18);
+        _atMost(gate, "minFee()", 10e18);
         _is(gate, "feeDoubling()", 1 days);
         _is(gate, "feeStep()", 2880);
         // the one account besides a lock's asker that reserves it (none), and the contract that draws its pictures
@@ -794,7 +817,7 @@ contract DeployPoolV2 is ZkStack {
         _is(draw, "DRAWN()", 5);
         _is(draw, "LEAST()", 1);
         _is(draw, "PER_EPOCH()", 4);
-        _is(draw, "DEPOSIT()", 50e18);
+        _atMost(draw, "askDeposit()", 25e18);
         _is(draw, "OPEN()", 4);
         _is(draw, "BENCH()", 9);
         _is(draw, "SHARE_BLOCKS()", 3600);
@@ -829,6 +852,12 @@ contract DeployPoolV2 is ZkStack {
         (bool ok, bytes memory r) = at.staticcall(abi.encodeWithSignature(sig));
         require(ok && r.length == 32, string.concat("the gate has no ", sig));
         return abi.decode(r, (uint256));
+    }
+
+    /// a value the gate's steward may have lowered since it was built: never above the pinned one, never zero
+    function _atMost(address at, string memory sig, uint256 most) internal view {
+        uint256 got = _read(at, sig);
+        require(got != 0 && got <= most, string.concat("the gate's value: ", sig));
     }
 
     function _is(address at, string memory sig, uint256 want) internal view {

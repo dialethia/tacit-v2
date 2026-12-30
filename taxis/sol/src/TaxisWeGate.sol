@@ -43,7 +43,8 @@ import {TaxisLock} from "taxis-vault/TaxisLock.sol";
 ///    `feeToken`, up to the `maxFee` it names, and it is not returned: half is split equally between the makers (who
 ///    take theirs with `takeFees`), the rest goes to `BURN`. The fee rises with each reservation and halves over
 ///    `feeDoubling` without any. A reservation is made once, never lapses and cannot be changed. The fee token and the
-///    terms of the fee are fixed at deploy: this gate has no owner and no admin, and nothing can change them. The
+///    terms of the fee are set at deploy: this gate has no owner and no admin, and nothing in it changes them (a gate
+///    built on it may let one role lower the least fee, never raise it: `TaxisSeatGate.lowerFee`). The
 ///    recipient is never zero, this gate, its locks contract, its NFT contract or its vault, which could not take the
 ///    NFT.
 /// 2. `deposit` shows a payment whose OP_RETURN names that account and that reference, once it is deep enough and waited
@@ -184,14 +185,15 @@ contract TaxisWeGate is TaxisGate {
     uint256 public immutable MINT_WAIT;
     /// blocks that must sit on a payment's block, on the relay's chain, when it is finalized
     uint256 public immutable MINT_CONFIRMATIONS;
-    /// the token reservations are paid in, and the terms of the fee (see `fee`): set at deploy, never changed
+    /// the token reservations are paid in, and the terms of the fee (see `fee`): set at deploy. Nothing here changes
+    /// them; a gate built on this one may lower `minFee` (`TaxisSeatGate.lowerFee`), and nothing raises it
     IFeeToken public immutable feeToken;
-    uint256 public immutable minFee;
+    uint256 public minFee;
     uint256 public immutable feeDoubling;
     uint256 public immutable feeStep;
     /// the commitment `classOf` takes: the statement kind with its lock version and horizon, the gate program and its vk
     /// root, the encoder's words, the sizes, the makers, the locks contract with its relay and waits, this gate's waits
-    /// and cap, every fee term, and what a gate built on this one adds (`_profileExtra`)
+    /// and cap, every fee term as deployed, and what a gate built on this one adds (`_profileExtra`)
     bytes32 public immutable PROFILE;
     /// the vault's class of every NFT this gate issues: `classOf(PROFILE)`
     uint256 public immutable CLASS;

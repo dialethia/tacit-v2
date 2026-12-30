@@ -18,8 +18,11 @@ interface ISeatToken {
 
 /// the terms of a draw, fixed at deploy
 struct SeatTerms {
-    /// what asking for a lock leaves with the draw, in the token: the makers' pay once the listed lock is reserved
+    /// what asking for a lock leaves with the draw at first, in the token: the makers' pay once the listed lock is
+    /// reserved. The steward can only lower it (`lowerDeposit`)
     uint256 deposit;
+    /// the first steward (zero for none, for good): see `steward`
+    address steward;
     /// the most seats drawn for a lock beside the house's maker, and the fewest a lock goes ahead with
     uint256 drawn;
     uint256 least;
@@ -54,7 +57,7 @@ struct SeatTerms {
 /// file openable is that every stream is a hash's output, which the opening's search misses with chance below 2 e^-100
 /// a try (taxis/src/search.rs), not the order of the two.
 ///
-/// Asking. Anyone asks for a lock, for an account (`ask`), and leaves `DEPOSIT`: once the lock is listed the gate
+/// Asking. Anyone asks for a lock, for an account (`ask`), and leaves `askDeposit`: once the lock is listed the gate
 /// reserves it for that account only, and a deposit that is given back goes to it. At most `PER_EPOCH` are asked for
 /// in one epoch of the seats contract. Nobody picks a lock's seed: the draw makes it, from the epoch and the place the
 /// lock was asked for in and the draw's randomness, so no seed can be made up that no maker can serve.
@@ -133,8 +136,14 @@ contract TaxisSeatDraw {
     address public immutable GATE;
     /// the token of the deposit and of the fees the gate passes on
     ISeatToken public immutable TOKEN;
-    /// what asking for a lock leaves here
-    uint256 public immutable DEPOSIT;
+    /// what asking for a lock leaves here now. Only the steward changes it, and only downward (`lowerDeposit`): each
+    /// asking keeps the amount it left, and that amount is what its lock pays or gives back
+    uint256 public askDeposit;
+    /// The one role over the terms of a lock: it lowers `askDeposit` here and the gate's `minFee`, and does nothing else.
+    /// It raises neither, sets neither to zero, and holds no right over any lock, deposit or fee already paid. It passes
+    /// its role on in two steps (`transferSteward`, `acceptSteward`) or gives it up for good (`renounceSteward`).
+    address public steward;
+    address public nextSteward;
     /// the most seats drawn for a lock, beside the house's maker, and the fewest a lock goes ahead with
     uint256 public immutable DRAWN;
     uint256 public immutable LEAST;
@@ -173,11 +182,18 @@ contract TaxisSeatDraw {
         Dead
     }
 
+    /// an asking: the account and the deposit it left, in one slot
+    struct Asking {
+        address asker;
+        uint96 paid;
+    }
+
     struct Lock {
         State state;
         uint64 askedIn; // the epoch
         uint64 drawnAt; // the block
         address asker;
+        uint96 paid; // the deposit its asking left
         bytes32 beacon;
         address[] makers; // slot 0 is the house's
         address[] holders;
@@ -217,7 +233,7 @@ contract TaxisSeatDraw {
     mapping(bytes32 seed => Lock) internal locks;
     /// the accounts locks were asked for in each epoch, in order (zero once the lock is drawn or the deposit given
     /// back), and how many of them the next epoch's draws have dealt with
-    mapping(uint256 epoch => address[]) internal queue;
+    mapping(uint256 epoch => Asking[]) internal queue;
     mapping(uint256 epoch => uint256) public cursor;
     /// the house when the first lock of an epoch was asked for: the house of every lock asked for in that epoch
     mapping(uint256 epoch => address) public houseOf;
@@ -258,6 +274,9 @@ contract TaxisSeatDraw {
     event Enlisted(address indexed holder, address indexed maker, uint256 from);
     event ArmedTo(address indexed maker, uint256 count, uint256 from);
     event Disarmed(address indexed maker, uint256 skipTo, uint256 from);
+    event DepositLowered(uint256 deposit);
+    event StewardNamed(address indexed next);
+    event StewardChanged(address indexed steward);
     event Asked(address indexed asker, uint256 indexed epoch, uint256 index);
     event Kept(uint256 indexed epoch, bytes32 rand);
     event Drawn(
@@ -286,6 +305,8 @@ contract TaxisSeatDraw {
     error NotAgreed();
     error Zero();
     error Full();
+    error NotSteward();
+    error OnlyDown();
     error NoRandomness();
     error AlreadyKept();
     error TooSoon();
@@ -320,14 +341,15 @@ contract TaxisSeatDraw {
         if (t.deposit == 0 || t.perEpoch == 0 || t.least == 0 || t.least > t.drawn || t.drawn + 1 > MAX_MEMBERS) {
             revert BadTerms();
         }
-        if (t.open == 0 || t.bench == 0) revert BadTerms();
+        if (t.open == 0 || t.bench == 0 || t.deposit > type(uint96).max) revert BadTerms();
         if (t.shareBlocks == 0 || t.listBlocks < 2 * t.shareBlocks || t.checkVkey == 0) revert BadTerms();
         uint256 span = seats.SLOT_BLOCKS() * seats.EPOCH_SLOTS();
         if (span <= 4 * RAND_BLOCK || seats.epoch() != block.number / span) revert BadTerms();
         SEATS = seats;
         GATE = gate;
         TOKEN = token;
-        DEPOSIT = t.deposit;
+        askDeposit = t.deposit;
+        steward = t.steward;
         DRAWN = t.drawn;
         LEAST = t.least;
         SPAN = span;
@@ -444,23 +466,57 @@ contract TaxisSeatDraw {
         w.closingFrom = next;
     }
 
+    // ── the steward ──
+
+    /// Lower what asking leaves, from now on. The steward only; not to zero, and never up.
+    function lowerDeposit(uint256 to) external {
+        if (msg.sender != steward) revert NotSteward();
+        if (to == 0 || to >= askDeposit) revert OnlyDown();
+        askDeposit = to;
+        emit DepositLowered(to);
+    }
+
+    /// Name the next steward, which takes the role by `acceptSteward`. Zero withdraws a naming.
+    function transferSteward(address to) external {
+        if (msg.sender != steward) revert NotSteward();
+        nextSteward = to;
+        emit StewardNamed(to);
+    }
+
+    /// Take the role you were named for.
+    function acceptSteward() external {
+        if (msg.sender != nextSteward) revert NotSteward();
+        steward = msg.sender;
+        nextSteward = address(0);
+        emit StewardChanged(msg.sender);
+    }
+
+    /// Give the role up for good: the terms stay as they are then.
+    function renounceSteward() external {
+        if (msg.sender != steward) revert NotSteward();
+        steward = address(0);
+        nextSteward = address(0);
+        emit StewardChanged(address(0));
+    }
+
     // ── asking and drawing ──
 
-    /// Ask for a lock for `asker`, leaving `DEPOSIT` (approve this contract for it). It is drawn in the next epoch,
+    /// Ask for a lock for `asker`, leaving `askDeposit` (approve this contract for it). It is drawn in the next epoch,
     /// which gives it its seed. The caller pays and may be another account than `asker` (a contract that pays on a
     /// user's behalf, say): the listed lock is reserved for `asker` only, and a deposit that is given back goes to
     /// `asker`. Returns the epoch and the place in it the lock was asked for in.
     function ask(address asker) external returns (uint256 e, uint256 index) {
         if (asker == address(0)) revert Zero();
         e = epoch();
-        address[] storage q = queue[e];
+        Asking[] storage q = queue[e];
         index = q.length;
         if (index >= PER_EPOCH) revert Full();
         // the house of this epoch's locks: the one in office now, whatever it does before they are drawn
         if (index == 0) houseOf[e] = SEATS.house();
-        q.push(asker);
+        uint256 paid = askDeposit;
+        q.push(Asking(asker, uint96(paid)));
         emit Asked(asker, e, index);
-        if (!TOKEN.transferFrom(msg.sender, address(this), DEPOSIT)) revert TokenFailed();
+        if (!TOKEN.transferFrom(msg.sender, address(this), paid)) revert TokenFailed();
     }
 
     /// Keep this epoch's randomness: `blockHeader` is the header of the epoch's block `RAND_BLOCK`. Anyone may, once
@@ -502,11 +558,11 @@ contract TaxisSeatDraw {
         bytes32 rand = randOf[e];
         if (rand == 0) revert NoRandomness();
         if (e == 0) revert Nothing();
-        address[] storage q = queue[e - 1];
+        Asking[] storage q = queue[e - 1];
         uint256 index = cursor[e - 1];
         if (index >= q.length) revert Nothing();
         cursor[e - 1] = index + 1;
-        address asker = q[index];
+        address asker = q[index].asker;
         seed = keccak256(abi.encode("tacit-taxis/seat/seed/v1", block.chainid, address(this), e - 1, index, rand));
 
         address[] memory makers = new address[](DRAWN + 1);
@@ -529,8 +585,9 @@ contract TaxisSeatDraw {
             return (bytes32(0), false);
         }
         // the asking has become a lock: its deposit is the lock's from here
-        q[index] = address(0);
         Lock storage l = locks[seed];
+        l.paid = q[index].paid;
+        delete q[index];
         bytes32[] memory commitments = new bytes32[](count);
         for (uint256 j; j < count; ++j) {
             armedOf[makers[j]].used = places[j] + 1;
@@ -595,14 +652,15 @@ contract TaxisSeatDraw {
     /// over (too few drawn, or the house's maker not ready), at once, and one no draw reached, once the epoch after
     /// `e` is over (`NotLapsed` before). Anyone may, once; it goes to the account the lock was asked for.
     function reclaim(uint256 e, uint256 index) external {
-        address[] storage q = queue[e];
+        Asking[] storage q = queue[e];
         if (index >= q.length) revert Nothing();
-        address asker = q[index];
+        address asker = q[index].asker;
         if (asker == address(0)) revert Nothing();
         if (index >= cursor[e] && e + 1 >= epoch()) revert NotLapsed();
-        q[index] = address(0);
+        uint256 paid = q[index].paid;
+        delete q[index];
         emit Refunded(e, index, asker);
-        _send(asker, DEPOSIT);
+        _send(asker, paid);
     }
 
     // ── after the draw: shares, vouches, and how the lock ended ──
@@ -694,7 +752,7 @@ contract TaxisSeatDraw {
         if (at == 0) revert NotListed();
         if (tainted(seed)) {
             l.listedAt = 0;
-            _send(l.asker, DEPOSIT);
+            _send(l.asker, l.paid);
         } else {
             if (block.number <= at + LIST_BLOCKS) revert TooSoon();
             uint256 each = _split(l);
@@ -707,8 +765,9 @@ contract TaxisSeatDraw {
     function _split(Lock storage l) private returns (uint256 each) {
         l.listedAt = 0;
         uint256 n = l.makers.length;
-        each = DEPOSIT / n;
-        if (DEPOSIT != each * n) _send(BURN, DEPOSIT - each * n);
+        uint256 paid = l.paid;
+        each = paid / n;
+        if (paid != each * n) _send(BURN, paid - each * n);
     }
 
     /// Drop a drawn lock that cannot be listed, and give its asker the deposit back. Anyone may: when a share is
@@ -754,7 +813,7 @@ contract TaxisSeatDraw {
                 if (!fine) _bench(l.holders[j], e);
             }
         }
-        _send(l.asker, DEPOSIT);
+        _send(l.asker, l.paid);
     }
 
     /// The gate took a reservation of a listed lock: `each` more for every member, which the gate has sent here times
@@ -851,8 +910,12 @@ contract TaxisSeatDraw {
     }
 
     /// the accounts locks were asked for in an epoch, in order: zero where the lock was drawn or the deposit given back
-    function queueOf(uint256 e) external view returns (address[] memory) {
-        return queue[e];
+    function queueOf(uint256 e) external view returns (address[] memory askers) {
+        Asking[] storage q = queue[e];
+        askers = new address[](q.length);
+        for (uint256 i; i < askers.length; ++i) {
+            askers[i] = q[i].asker;
+        }
     }
 
     /// Whether a lock has a share shown to be kept, or a member whose holder is out for a share kept in any lock: such

@@ -322,6 +322,7 @@ contract TaxisSeatWorkPinnedTest is SeatFixture {
     function pinned() internal pure returns (SeatTerms memory t) {
         t = SeatTerms({
             deposit: 50e18,
+            steward: STEWARD,
             drawn: 5,
             least: 1,
             perEpoch: 2,

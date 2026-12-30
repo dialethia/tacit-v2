@@ -13,7 +13,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { keccak_256, bytesToHex, hexToBytes } from '../../dapp/vendor/tacit-deps.min.js';
 import { ASSET, TXBTC_UNIT } from '../../dapp/pool-v2/model.js';
-import { SUITE, SALT_NAME, suiteProblems } from './suite-shape.mjs';
+import { SUITE, SALT_NAME, suiteProblems, vanitySalts } from './suite-shape.mjs';
 
 const args = process.argv.slice(2);
 const flag = (n) => { const i = args.indexOf(n); return i < 0 ? null : (args.splice(i, 1), true); };
@@ -48,12 +48,18 @@ const deployed = Object.keys(SALT_NAME).filter((n) => lc(suite[n]) !== ZERO);
 const bad = [];
 const check = (ok, what) => { if (!ok) bad.push(what); };
 
+const vanity = vanitySalts(readFileSync(`${here}../../contracts/poolv2/script/VanitySalts.sol`, 'utf8'));
+const mined = tag === 'v1' && lc(suite.deployer) === lc(vanity.DEPLOYER);
+const bought = mined && Number(r.chain) === 1;
+
 // the receipts: every one status 1, and the set of contracts CreateX made is the suite's
 const CREATED = '0x' + sig('ContractCreation(address)');
 const made = new Map(); // address -> block
 for (const x of r.receipts) {
   check(x.status === '0x1', `receipt ${x.transactionHash} status ${x.status}`);
   for (const l of x.logs) if (l.topics[0] === CREATED && lc(l.address) === CREATEX) made.set(addrOf(l.topics[1]), Number(x.blockNumber));
+  // the bought pool's landing is the deployer's own call to the market: its block is the pool's
+  if (bought && x.status === '0x1' && lc(x.to) === lc(vanity.MARKET) && lc(x.from) === lc(vanity.DEPLOYER)) made.set(lc(vanity.POOL), Number(x.blockNumber));
 }
 // a rerun after a partial deploy lands only what was missing: a contract of the suite with no log here was landed by an earlier run, and is held to the
 // chain below (code on it, wiring); what this record's logs make must still all be the suite's
@@ -62,9 +68,11 @@ for (const a of made.keys()) check(suiteSet.has(a), `CreateX made ${a}, which is
 const resumed = deployed.filter((n) => !made.has(lc(suite[n])));
 if (resumed.length) console.error(`note: ${resumed.join(', ')} landed in an earlier run (no ContractCreation log in this record)`);
 
-// each address is the CREATE3 address of its salt
+// each address is the CREATE3 address of its salt; VanitySalts.sol replaces some salts for its deployer's "v1" suite, and on mainnet the pool is not a
+// CreateX landing at all but the address bought on the vanity market
 for (const n of deployed) {
-  const salt = strip(suite.deployer) + '00' + kec(bytesToHex(new TextEncoder().encode(`tacit.pool-v2.${tag}.${SALT_NAME[n]}`))).slice(0, 22);
+  if (n === 'pool' && bought) { check(lc(suite.pool) === lc(vanity.POOL), `pool is not the address bought for tag "${tag}"`); continue; }
+  const salt = (mined && vanity.salts[SALT_NAME[n]]) || strip(suite.deployer) + '00' + kec(bytesToHex(new TextEncoder().encode(`tacit.pool-v2.${tag}.${SALT_NAME[n]}`))).slice(0, 22);
   const guarded = kec('0'.repeat(24) + strip(suite.deployer), salt);
   const proxy = kec('ff', CREATEX, guarded, PROXY_HASH).slice(24);
   check(lc(addrOf(kec('d694', proxy, '01'))) === lc(suite[n]), `${n} is not at the CREATE3 address of tag "${tag}"`);

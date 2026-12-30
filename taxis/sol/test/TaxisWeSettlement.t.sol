@@ -395,17 +395,14 @@ contract TaxisWeSettlementTest is TaxisWeGateTest {
         require(address(gate.feeToken()) == address(tac) && gate.minFee() == MIN_FEE, "unmoved");
     }
 
-    /// both are immutables: in the gate's code, and in none of the storage slots a variable of the gate could take
-    function test_the_fee_token_and_the_least_fee_are_in_the_code_and_not_in_storage() public {
+    /// the token is an immutable: in the gate's code, and in none of the storage slots a variable of the gate could take.
+    /// The least fee is in storage, for a gate built on this one to lower; nothing here changes it (above)
+    function test_the_fee_token_is_in_the_code_and_not_in_storage() public {
         slow();
         bytes32 token_ = bytes32(uint256(uint160(address(tac))));
-        bytes32 least = bytes32(uint256(MIN_FEE));
-        bytes memory code = address(gate).code;
-        require(has(code, token_), "the fee token is in the code");
-        require(has(code, least), "the least fee is in the code");
+        require(has(address(gate).code, token_), "the fee token is in the code");
         for (uint256 i; i < 64; ++i) {
-            bytes32 v = vm.load(address(gate), bytes32(i));
-            require(v != token_ && v != least, "the fee token or the least fee is in storage");
+            require(vm.load(address(gate), bytes32(i)) != token_, "the fee token is in storage");
         }
     }
 

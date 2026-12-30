@@ -3,6 +3,11 @@
 How the second-generation bridge's Ziren side is measured and proved (a CPU-only Vast box). Every script names its own
 box paths (`/root/c/...`); `gen-streams.sh`, `pin-streams.sh`, `geth-gas.py` and `anvil-gas.py` run on a laptop. None of this is a deploy path.
 
+Check the exit status of `build-prove.sh`, `build-vkprint.sh` and `prove.sh`. The `.end` timestamps mark when commands
+stopped, including on failure. Only a successful shrink appends `PROVE_ALL_DONE` to the current `prove.log`. On a rerun,
+the previous log moves to `prove.log.previous.*`, including for `SHRINK_ONLY=1`. Run one job per witness directory at a time.
+From the repository root, `python3 -IB tools/bridge-gen2/test-reporting.py` checks this behavior with offline stubs.
+
 Order:
 
 1. Guests: `repro/ziren-guests-e4e7f03c.sh` builds `relay`, `mint` and `batch` on the hardened runtime (e4e7f03c) in the chroot; ELF sha256s are

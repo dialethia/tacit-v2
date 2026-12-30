@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bridge gen-2, on the CPU-only Vast box: builds prove_dump, zk_shrink and exec_dump from the hardened Ziren tree (e4e7f03c + the final key catalog).
-set -uo pipefail
+set -euo pipefail
 export PATH=$HOME/.cargo/bin:/root/go1.25/bin:/root/.zkm-toolchain/rust-toolchain-x86-64-unknown-linux-gnu-20260917/bin:$PATH
 export ZIREN_ZKM_CC=mipsel-zkm-zkvm-elf-gcc
 cd /root/c/b/ziren
@@ -8,6 +8,8 @@ cd /root/c/b/ziren
 cp /root/c/exec_dump.rs crates/prover/examples/exec_dump.rs
 grep -q 'name = "exec_dump"' crates/prover/Cargo.toml || printf '\n[[example]]\nname = "exec_dump"\n' >> crates/prover/Cargo.toml
 date -u +%FT%TZ > /root/c/build-prove.start
-CARGO_TARGET_DIR=/root/c/target-prove nice -n 5 cargo build --release -p zkm-prover --features zk --bin prove_dump --example zk_shrink --example exec_dump -j 14 > /root/c/build-prove.log 2>&1
-echo "PROVE_EXIT $?" >> /root/c/build-prove.log
+rc=0
+CARGO_TARGET_DIR=/root/c/target-prove nice -n 5 cargo build --release -p zkm-prover --features zk --bin prove_dump --example zk_shrink --example exec_dump -j 14 > /root/c/build-prove.log 2>&1 || rc=$?
+echo "PROVE_EXIT $rc" >> /root/c/build-prove.log
 date -u +%FT%TZ > /root/c/build-prove.end
+exit "$rc"

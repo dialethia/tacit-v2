@@ -1,7 +1,6 @@
-// Local diagnostic. Run with PLAYWRIGHT=/path/to/playwright-core CHROMIUM=/path/to/chrome
+// Offline regression. Run with PLAYWRIGHT=/path/to/playwright-core CHROMIUM=/path/to/chrome
 // node tests/pool-v2-outbound-recovery.browser.mjs.
-// Exit 0: no gaps. Exit 2: completed with gaps. Exit 1: harness or assertion failure.
-// A future blocked send needs an explicit assertion.
+// Every expected stop must occur before handoff. Retry only after a fresh read.
 // Only mock handoffs are observed. No proof, chain settlement, or real wallet.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -31,6 +30,7 @@ async function mount(page, failure = '') {
     chain.head = 8n;
     const db = idbStore('tacit-pool-v2', 'scan');
     const faults = [];
+    window.faults = faults;
     let journalName;
     // Inspect only this synthetic fixture's sealed v1 journal. Compare actual
     // input membership before and after the peer writes, not ciphertext sizes.
@@ -88,6 +88,7 @@ async function mount(page, failure = '') {
         await wallet.send({ to, asset: ETH, units: 90n });
         return 'queued';
       } catch (e) {
+        if (e.journalBlocked === true) return 'blocked';
         if (action === 'lost' && e.message === 'synthetic lost response') return 'lost';
         if (action === 'cancel' && e.cancelled) return 'cancelled';
         throw e;
@@ -96,8 +97,7 @@ async function mount(page, failure = '') {
   }, failure);
 }
 
-const gaps = [];
-let journalLoss = false;
+
 async function scenario(name, run) {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const events = [], errors = [];
@@ -131,19 +131,17 @@ async function scenario(name, run) {
     const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(Error('scenario timed out')), 15000); });
     const expected = await Promise.race([run(open, events), limit]);
     assert.deepEqual(errors, []);
+    if (expected === 'concurrent') assert.equal(arrivals, 2);
     assert.equal(events.length, 2);
     for (const event of events) {
       assert.equal(typeof event.warned, 'boolean');
       assert.ok(event.inputs.length && event.inputs.every(n => BigInt(n) > 0n));
     }
     const overlap = events[0].inputs.some(n => events[1].inputs.includes(n));
-    if (expected !== 'concurrent') assert.equal(events[0].warned, false, name);
-    const warned = events.some(e => e.warned);
-    if (expected === 'retry') assert.ok(overlap, name);
-    if (expected === 'second') assert.ok(events[1].warned, name);
-    if (expected === 'concurrent') assert.equal(arrivals, 2);
-    if (!overlap && !warned) gaps.push(name);
-    console.log(name, { overlap, warned });
+    assert.equal(events[0].warned, false, name);
+    assert.equal(events[1].warned, expected === 'second', name);
+    if (expected !== 'second') assert.ok(overlap, name);
+    console.log('ok -', name);
   } finally {
     clearTimeout(timer);
     release();
@@ -192,12 +190,27 @@ try {
   for (const op of ['get', 'set']) {
     await scenario('journal ' + op + ' failure across reload', async (open, events) => {
       const a = await open(op === 'set' ? op : '');
-      assert.equal(await pay(a, 10, 'lost'), 'lost');
-      await a.reload();
-      await mount(a, op === 'get' ? op : '');
-      await pay(a, 12);
-      const faults = events.flatMap(e => e.faults);
+      if (op === 'set') {
+        assert.equal(await pay(a, 10), 'blocked');
+        assert.equal(events.length, 0);
+      } else {
+        assert.equal(await pay(a, 10, 'lost'), 'lost');
+        await a.reload();
+        await mount(a, 'get');
+        assert.equal(await pay(a, 12), 'blocked');
+        assert.equal(events.length, 1);
+      }
+      const faults = await a.evaluate(() => window.faults);
       assert.ok(faults.length > 0 && faults.every(f => f === op));
+      await a.reload();
+      await mount(a);
+      if (op === 'set') {
+        assert.equal(await pay(a, 10, 'lost'), 'lost');
+        await a.reload();
+        await mount(a);
+      }
+      assert.equal(await pay(a, 12), 'queued');
+      return 'retry';
     });
   }
   await scenario('peer opened after lost response', async open => {
@@ -212,23 +225,23 @@ try {
     assert.equal(await pay(a, 10, 'lost'), 'lost');
     const before = await a.evaluate(() => window.journalInputs());
     assert.ok(events[0].inputs.every(n => before.includes(n)));
-    await pay(b, 12);
-    const after = await a.evaluate(() => window.journalInputs());
-    assert.ok(events[1].inputs.some(n => after.includes(n)));
-    const retained = events[0].inputs.some(n => after.includes(n));
-    console.log('peer write retained first payment input', retained);
-    if (!retained) journalLoss = true;
+    assert.equal(await pay(b, 12), 'blocked');
+    assert.equal(events.length, 1);
+    assert.deepEqual(await a.evaluate(() => window.journalInputs()), before);
+    await b.reload();
+    await mount(b);
+    assert.equal(await pay(b, 12), 'queued');
+    return 'retry';
   });
-  await scenario('overlapping confirmations', async open => {
+  await scenario('overlapping confirmations', async (open, events) => {
     const a = await open(), b = await open();
-    await Promise.all([pay(a, 10, 'barrier'), pay(b, 12, 'barrier')]);
+    const results = await Promise.all([pay(a, 10, 'barrier'), pay(b, 12, 'barrier')]);
+    assert.deepEqual([...results].sort(), ['blocked', 'queued']);
+    assert.equal(events.length, 1);
+    const retry = await open();
+    assert.equal(await pay(retry, results[0] === 'blocked' ? 10 : 12), 'queued');
     return 'concurrent';
   });
 } finally {
   await browser.close();
 }
-if (gaps.length) {
-  console.error('Unwarned handoffs without a shared input:', gaps.join(', '));
-}
-if (journalLoss) console.error('Peer write displaced first payment from journal');
-if (gaps.length || journalLoss) process.exitCode = 2;

@@ -19,7 +19,7 @@ const payeeRoot = new Uint8Array(32).fill(8), payee = poolKeys(payeeRoot, { chai
 const other = poolKeys(new Uint8Array(32).fill(9), { chainId: CHAIN, pool: POOL }); // a second payee
 const open = (root, chain, relay, more = {}) => createPoolV2Wallet({ root, chainId: CHAIN, pool: POOL, deployBlock: 3n, rpc: chain.rpc, relay, prove: stubProve, relayers: [RELAYER], layout: 'bls', ...more });
 
-const memStore = () => { const m = new Map(); return { m, get: async (k) => m.get(k) ?? null, set: async (k, v) => { m.set(k, v); } }; };
+const memStore = (snapshot) => { const m = new Map(snapshot); return { m, get: async (k) => m.get(k) ?? null, set: async (k, v) => { m.set(k, v); } }; };
 /** A relayer that quotes `fee()` and answers each job as `fate(n)` says (n counts from 1). */
 const relayOf = (fee, fate) => {
   const sent = [];
@@ -302,12 +302,46 @@ await t('a spend from the own account that the wallet surely did not send is for
     assert.equal(w.balance(ETH), 900n, 'held while the wallet holds it');
     await r.release(unsent ? { unsent } : undefined);
     assert.equal(w.balance(ETH), 1000n);
-    const reload = open(ROOT, chain, relay, { scanStore });
+    // Compare the two paths from the same snapshot. A second live writer
+    // sharing the first writer's store must now stop (covered separately).
+    const reload = open(ROOT, chain, relay, { scanStore: memStore(scanStore.m) });
     await reload.sync();
     for (const x of [w, reload]) {
       if (unsent) await big(x); else await assert.rejects(big(x), BLOCKED);
     }
   }
+});
+
+await t('an unreadable journal or silently discarded write blocks handoff but leaves balances readable', async () => {
+  for (const damaged of [true, false]) {
+    const chain = threeNotes(), store = memStore(), relay = relayOf(() => 10n, () => ({ state: 'landed' }));
+    let sent = false;
+    relay.submit = async () => { sent = true; };
+    const scanStore = {
+      get: k => damaged && k.startsWith('pool-v2-tied:') ? new Uint8Array(48) : store.get(k),
+      set: (k, v) => k.startsWith('pool-v2-tied:') ? undefined : store.set(k, v),
+    };
+    const w = open(ROOT, chain, relay, { scanStore });
+    await assert.rejects(big(w), { journalBlocked: true });
+    assert.equal(sent, false);
+    assert.equal(w.balance(ETH), 1000n);
+  }
+});
+
+await t('a late unsent release cannot erase a peer payment, and a stale self-send returns no call', async () => {
+  const chain = threeNotes(), scanStore = memStore(), relay = relayOf(() => 10n, () => ({ state: 'landed' }));
+  const wallet = () => open(ROOT, chain, relay, { scanStore });
+  const own = w => w.withdraw({ recipient: '0x' + '31'.repeat(20), asset: ETH, units: 90n, self: { from: '0x' + '41'.repeat(20) } });
+  const stale = wallet(), a = wallet();
+  await stale.sync();
+  const first = await own(a);
+  await assert.rejects(own(stale), { journalBlocked: true });
+  await own(wallet());
+  const journal = () => [...scanStore.m].find(([k]) => k.startsWith('pool-v2-tied:'))[1];
+  const before = journal().slice();
+  await first.release({ unsent: true });
+  assert.deepEqual(journal(), before);
+  await assert.rejects(big(wallet()), BLOCKED);
 });
 
 await t('forgetting a spend that never left does not forget a later one that took the same notes', async () => {
@@ -337,7 +371,7 @@ await t('a relayed spend that never left this device (no private route, or a rel
     await assert.rejects(w.withdraw({ recipient: '0x' + '31'.repeat(20), asset: ETH, units: 90n }), (e) => e === err);
     fail = false;
     // the tie is what a reload keeps: a spend that left still has to be taken from by a later one
-    const reload = open(ROOT, chain, relay, { scanStore });
+    const reload = open(ROOT, chain, relay, { scanStore: memStore(scanStore.m) });
     if (stays) await assert.rejects(big(reload), BLOCKED);
     else { await big(reload); assert.equal(w.balance(ETH), 1000n); await big(w); }
   }

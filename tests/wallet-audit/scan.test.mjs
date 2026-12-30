@@ -91,6 +91,26 @@ await t('a deposit missed the same way is found, and no log is counted twice whe
   assert.deepEqual(chain.asked.slice(-3).map(([a]) => a), [3n, 3n, 27n]);
 });
 
+await t('old and new snapshots wait for a settled spend before releasing retry protection', async () => {
+  const { chain, tx } = await exactWithdrawal();
+  const scan = new Scanner(keys, { fromBlock: 3n });
+  chain.head = 10n;
+  await scan.sync(chain.rpc, POOL);
+  const saved = scan.snapshot();
+  const legacy = structuredClone(saved);
+  for (const n of legacy.notes) delete n.spentAt;
+  for (const snap of [saved, legacy]) {
+    const restored = Scanner.restore(keys, snap, { fromBlock: 3n });
+    assert.equal(restored.settledSpend(tx.nf[0]), false);
+    chain.head = 9n + REORG_DEPTH - 1n;
+    await restored.sync(chain.rpc, POOL);
+    assert.equal(restored.settledSpend(tx.nf[0]), false);
+    chain.head++;
+    await restored.sync(chain.rpc, POOL);
+    assert.equal(restored.settledSpend(tx.nf[0]), true);
+  }
+});
+
 await t('a spend that makes no note, reorganised away while the wallet was closed, is read again whatever its age: the note comes back', async () => {
   const scanStore = memStore();
   const { chain, w, spend } = await exactWithdrawal({ scanStore });

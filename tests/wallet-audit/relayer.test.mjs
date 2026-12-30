@@ -6,6 +6,7 @@
 // whatever its fee (wallet.js `tied`): the two spends name one nullifier, and the pool takes one of them.
 //   node tests/wallet-audit/relayer.test.mjs
 import assert from 'node:assert/strict';
+import { REORG_DEPTH } from '../../dapp/pool-v2/scan.js';
 import { poolKeys } from '../../dapp/pool-v2/keys.js';
 import { createPoolV2Wallet, HELD_MS } from '../../dapp/pool-v2/wallet.js';
 import { decodeTxCall } from '../../dapp/pool-v2/abi.js';
@@ -32,6 +33,38 @@ const relayOf = (fee, fate) => {
 };
 const txs = (relay) => relay.sent.map((s) => decodeTxCall(s.data).tx);
 
+await t('a payment seen then reorganised away still binds the retry after reload', async () => {
+  for (const withdraw of [false, true]) {
+    const chain = fakeChain(), scanStore = memStore();
+    chain.shield(5n, 100n, keys.depositInner(0));
+    chain.shield(6n, 500n, keys.depositInner(1));
+    chain.head = 8n;
+    let fee = 10n;
+    const relay = relayOf(() => fee, () => ({ state: 'queued' }));
+    const wallet = () => open(ROOT, chain, relay, { scanStore });
+    const pay = w => withdraw ? w.withdraw({ recipient: '0x' + '31'.repeat(20), asset: ETH, units: 90n })
+      : w.send({ to: payee.address, asset: ETH, units: 90n });
+    const w = wallet();
+    await pay(w);
+    const first = txs(relay)[0], event = chain.transact(9n, first);
+    assert.equal(event.pair === null, withdraw);
+    chain.head = 10n;
+    await w.sync();
+    assert.equal(w.balance(ETH), 500n);
+    chain.logs = chain.logs.filter(l => l !== event);
+    chain.next = 4n;
+    chain.head = 9n + REORG_DEPTH;
+    const back = wallet();
+    await back.sync();
+    chain.head++;
+    await back.sync();
+    assert.equal(back.balance(ETH), 600n);
+    fee = 12n;
+    await pay(back);
+    assert.ok(txs(relay)[1].nf.includes(first.nf[0]), 'retry must reuse the original input');
+  }
+});
+
 await t('a spend the relayer refused stays good, so the retry at a new fee takes its note: the payee cannot be paid twice', async () => {
   const chain = fakeChain();
   chain.shield(5n, 100n, keys.depositInner(0)); chain.shield(6n, 500n, keys.depositInner(1)); chain.head = 8n;
@@ -57,7 +90,11 @@ await t('a spend the relayer refused stays good, so the retry at a new fee takes
   const p = open(payeeRoot, chain, {});
   await p.sync();
   assert.equal(p.balance(ETH), 90n, 'the payee holds the payment once');
-  // once the note is spent on chain the refused spend is dead, and the next spend picks freely again
+  // A second payment must wait until the observed spend settles.
+  chain.head = 9n + REORG_DEPTH - 1n;
+  await assert.rejects(w.send({ to: payee.address, asset: ETH, units: 5n }), { paymentSettling: true });
+  assert.equal(relay.sent.length, 2);
+  chain.head++;
   const third = await w.send({ to: payee.address, asset: ETH, units: 5n });
   assert.equal(decodeTxCall(relay.sent[2].data).tx.nf[1], 0n);
   void third;
@@ -92,7 +129,7 @@ await t('a retry that cannot take the refused spend\'s note proves nothing and s
   assert.equal(proofs, 1); assert.equal(relay.sent.length, 1);
   const small = await w.send({ to: payee.address, asset: ETH, units: 50n });
   assert.ok(txs(relay)[1].nf.includes(txs(relay)[0].nf[0]));
-  chain.transact(9n, small.tx); chain.head = 10n;
+  chain.transact(9n, small.tx); chain.head = 9n + REORG_DEPTH;
   await w.send({ to: payee.address, asset: ETH, units: 900n });
   assert.equal(relay.sent.length, 3);
 });
@@ -154,8 +191,10 @@ await t('a short rescan cannot forget an earlier payment even if a different not
     chain.transact(9n, txs(relay)[0]);
     chain.head = 10n;
     await retry.sync();
+    await assert.rejects(send(retry), { paymentSettling: true });
+    chain.head = 9n + REORG_DEPTH;
     await send(retry);
-    assert.ok(!txs(relay)[2].nf.includes(first), 'observed spend releases the earlier constraint');
+    assert.ok(!txs(relay)[2].nf.includes(first), 'settled spend releases the earlier constraint');
   }
 });
 
@@ -209,12 +248,13 @@ await t('a note held after a reverted spend can still leave from the person\'s o
   assert.equal(relay.sent.length, 2, 'and nothing went to the relayer');
   // given up (the person refused it in their wallet): the note is held as before, not offered to the relayer
   own.release();
+  chain.head = 9n + REORG_DEPTH;
   await w.send({ to: other.address, asset: ETH, units: 20n });
   assert.ok(!txs(relay)[2].nf.includes(heldNf), 'a relayed spend after the release still does not take it');
   // sent and landed: the hold is over with the note
   const again = await w.send({ to: payee.address, asset: ETH, units: 60n, self: { from: FROM } });
   assert.ok(again.tx.nf.includes(heldNf));
-  chain.transact(11n, again.tx); chain.head = 12n;
+  chain.transact(chain.head + 1n, again.tx); chain.head += 2n;
   await w.sync();
   assert.ok(!w.notes(ETH).some((n) => n.pending && n.v === 100n), 'the 100 is spent, not held');
 });
@@ -268,7 +308,7 @@ await t('a payment the chain reverted is not paid twice: a relayed retry to the 
   assert.ok(!kept.includes(TO.slice(2)), 'what is kept names no payee in the clear');
   const own = await w.withdraw({ recipient: TO, asset: ETH, units: 90n, self: { from: FROM } });
   assert.ok(own.tx.nf.includes(txs(relay)[0].nf[0]), 'the own-account retry names the reverted spend\'s nullifier: only one of the two can land');
-  chain.transact(9n, own.tx); chain.head = 10n;
+  chain.transact(9n, own.tx); chain.head = 9n + REORG_DEPTH;
   await w.withdraw({ recipient: TO, asset: ETH, units: 5n }); // the reverted spend is dead now, so the payee is open again
   assert.equal(relay.sent.length, 2);
 });
@@ -440,7 +480,7 @@ await t('three refused payments to one payee: two notes cannot replace all three
   assert.equal(relay.sent.length, 3);
   // a payment to someone else takes a note of one of them, which leaves two: now one retry names a note of each
   const away = await w.send({ to: other.address, asset: ETH, units: 50n });
-  chain.transact(30n, away.tx); chain.head = 31n;
+  chain.transact(30n, away.tx); chain.head = 30n + REORG_DEPTH;
   await w.send({ to: payee.address, asset: ETH, units: 150n });
   const all = txs(relay), retry = all[all.length - 1], gone = new Set(all[3].nf);
   for (const old of all.slice(0, 3)) assert.ok(old.nf.some((nf) => gone.has(nf) || retry.nf.includes(nf)), 'every earlier payment is dead or shares a note with the retry');

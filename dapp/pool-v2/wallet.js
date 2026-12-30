@@ -175,7 +175,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const fresh = (gap) => new Scanner(keys, { fromBlock: BigInt(deployBlock), gap, logStep });
   let scanner = fresh();
   const pending = new Set(); // nullifiers of notes in a spend that was sent and is not yet seen on chain
-  // each spend proven and handed on that is not yet seen on chain: { nfs: its notes' nullifiers, until: when a hold on them ends, or 0,
+  // each spend proven and handed on that is not yet settled: { nfs: its notes' nullifiers, until: when a hold on them ends, or 0,
   // paid: marks of whom those spends pay (paidMark) }
   const tied = [];
   const first = () => tied.map((g) => g.nfs);
@@ -393,11 +393,15 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       scanner = fresh(scanner.gap);
     }
     for (const nf of pending) if (scanner.byNf.get(nf)?.spent) pending.delete(nf);
-    // Seeing an input spent rules out another landing. Absence alone cannot:
-    // even a matching root may describe a block before the inputs existed.
-    const live = tied.filter((g) => ![...g.nfs].some((nf) => scanner.byNf.get(nf)?.spent));
+    // A tip spend can disappear. Free the remaining notes for other payments
+    // as before, but retain the recipient constraint until a spend settles.
+    for (const g of tied) {
+      const observed = [...g.nfs].some(nf => scanner.byNf.get(nf)?.spent);
+      if (observed && !g.observed) for (const nf of g.nfs) pending.delete(nf);
+      g.observed = observed;
+    }
+    const live = tied.filter(g => ![...g.nfs].some(nf => scanner.settledSpend(nf)));
     let changed = live.length !== tied.length;
-    for (const g of tied) if (!live.includes(g)) for (const nf of g.nfs) pending.delete(nf);
     tied.splice(0, tied.length, ...live);
     // a hold that has ended: its notes are offered again, and the next spend takes one of them
     for (const g of tied) if (g.until && g.until <= Date.now()) { g.until = 0; for (const nf of g.nfs) pending.delete(nf); changed = true; }
@@ -432,6 +436,9 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     // out of relayed spends, so a second payment to the same one through the relayer would not exclude the first
     const paid = paidMark({ asset, fn, exit, recipient, payee, exitData, show });
     const same = paid == null ? [] : tied.filter((g) => g.paid.includes(paid));
+    if (same.some(g => g.observed)) {
+      throw Object.assign(new Error('An earlier payment to this recipient has an input spent in a recent block. Wait for the scan to settle and check the payment before trying again. Nothing was sent this time.'), { paymentSettling: true });
+    }
     // Do not substitute unrelated funds when no input of a prior payment is
     // visible. Keep other recipients usable while the scan catches up.
     if (same.some(g => ![...g.nfs].some(nf => scanner.byNf.has(nf)))) {

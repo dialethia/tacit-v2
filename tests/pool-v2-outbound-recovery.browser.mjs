@@ -54,11 +54,12 @@ async function mount(page, failure = '') {
         return db[op](name, ...args);
       };
     }
-    let fee, mode, warned;
+    let fee, mode, warned, lastTx;
     const relay = {
       quote: async () => stubRelay({ fee }).quote(),
       submit: async ({ data }) => {
-        const inputs = decodeTxCall(data).tx.nf.filter(n => n !== 0n).map(String);
+        lastTx = decodeTxCall(data).tx;
+        const inputs = lastTx.nf.filter(n => n !== 0n).map(String);
         // Record acceptance outside the page so closing or reloading it cannot erase the observation.
         await window.handoff({ inputs, warned, faults: [...faults] });
         if (mode === 'hold') {
@@ -80,6 +81,12 @@ async function mount(page, failure = '') {
     });
     await wallet.sync();
     if (wallet.balance(ETH) !== 600n) throw Error('unexpected opening balance');
+    window.observePayment = async () => {
+      chain.transact(9n, lastTx);
+      chain.head = 10n;
+      await wallet.sync();
+      return wallet.balance(ETH) === 500n;
+    };
     window.shortScan = async () => {
       chain.head = 4n;
       await wallet.rescan();
@@ -93,6 +100,7 @@ async function mount(page, failure = '') {
         await wallet.send({ to, asset: ETH, units: 90n });
         return 'queued';
       } catch (e) {
+        if (e.paymentSettling === true) return 'settling';
         if (e.journalBlocked === true) return 'blocked';
         if (action === 'lost' && e.message === 'synthetic lost response') return 'lost';
         if (action === 'cancel' && e.cancelled) return 'cancelled';
@@ -218,6 +226,18 @@ try {
       return 'retry';
     });
   }
+  await scenario('observed payment disappears across reload', async (open, events) => {
+    const a = await open();
+    assert.equal(await pay(a, 10), 'queued');
+    assert.equal(await a.evaluate(() => window.observePayment()), true);
+    assert.equal(await pay(a, 12), 'settling');
+    assert.equal(events.length, 1);
+    // A new fixture has the original deposits but no payment in block 9.
+    await a.reload();
+    await mount(a);
+    assert.equal(await pay(a, 12), 'queued');
+    return 'retry';
+  });
   await scenario('lagging rescan and reload after lost response', async open => {
     const a = await open();
     assert.equal(await pay(a, 10, 'lost'), 'lost');

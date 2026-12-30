@@ -1,0 +1,15 @@
+[package]
+name = "cxfer-reference"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Reference vectors for cxfer-core's relay and mint accounting. Kept outside that crate: the guest
+# builds pin its source tree, so a test added there would change the pin.
+
+[dev-dependencies]
+cxfer-core = { path = "../cxfer-core" }
+serde_json = "1"
+hex = "0.4"
+sha2 = "0.10"
+tiny-keccak = { version = "2.0", features = ["keccak"] }

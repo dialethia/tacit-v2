@@ -11,7 +11,11 @@ const hash = '0x' + 'ef'.repeat(32);
 const pool = '0x' + '77'.repeat(20);
 const from = '0x' + 'aa'.repeat(20);
 const html = '<!doctype html><meta charset="utf-8"><main></main>';
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, headless: true, chromiumSandbox: true });
+const browser = await chromium.launch({
+  executablePath: process.env.CHROMIUM || undefined, headless: true, chromiumSandbox: true,
+  // Page interception does not cover Chromium's own background services.
+  args: ['--host-resolver-rules=MAP * ~NOTFOUND'],
+});
 
 async function mount(page) {
   await page.evaluate(async ({ hash, from, pool }) => {
@@ -32,6 +36,7 @@ async function mount(page) {
           return hash;
         }
         if (method === 'eth_getTransactionReceipt') {
+          if (mode === 'pending') return null;
           if (mode === 'poll') {
             window.checkingReceipt = true;
             return new Promise(() => {});
@@ -124,6 +129,19 @@ async function scenario(name, test) {
 }
 
 try {
+  await scenario('simultaneous submissions in two tabs reach the provider once', async (sim, open) => {
+    const a = await open(), b = await open();
+    sim.mode = 'hold';
+    await Promise.all([submit(a), submit(b)]);
+    await Promise.all([a, b].map(page => page.waitForFunction(() =>
+      window.approvalOpen || document.querySelector('[data-pv2="status"]').textContent.includes('Another tab'))));
+    const winners = await Promise.all([a, b].map(page => page.evaluate(() => !!window.approvalOpen)));
+    assert.equal(winners.filter(Boolean).length, 1);
+    await status(winners[0] ? b : a, /Another tab/);
+    assert.equal(sim.sends.length, 1);
+    assert.equal(await marker(a), await marker(b));
+  });
+
   for (const action of ['close', 'reload']) {
     await scenario(action + ' during approval preserves the reservation across tabs', async (sim, open) => {
       const a = await open(), b = await open();
@@ -157,7 +175,21 @@ try {
       if (outcome === 'poll') await page.waitForFunction(() => window.checkingReceipt);
       else await status(page, /outcome unknown/);
       assert.ok(!(await marker(page)).includes(hash.slice(2)));
-      assert.ok(await page.evaluate(async () => (await indexedDB.databases()).some(db => db.name === 'tacit-pool-v2')));
+      // Read the actual scan record, not just the database name.
+      const cached = await page.evaluate(() => new Promise((resolve, reject) => {
+        const request = indexedDB.open('tacit-pool-v2');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          try {
+            const cursor = db.transaction('scan').objectStore('scan').openCursor(IDBKeyRange.lowerBound('pool-v2-scan:'));
+            cursor.onerror = () => reject(cursor.error);
+            cursor.onsuccess = () => resolve(cursor.result?.key.startsWith('pool-v2-scan:') &&
+              cursor.result.value instanceof Uint8Array && cursor.result.value.length > 28);
+          } catch (e) { reject(e); } finally { db.close(); }
+        };
+      }));
+      assert.equal(cached, true);
       await page.reload();
       await mount(page);
       assert.ok((await field(page, 'detail').textContent()).includes(hash));
@@ -169,6 +201,51 @@ try {
       assert.equal(sim.sends.length, 1);
     });
   }
+
+  await scenario('pending check uses the in-tab hash after a failed hash write', async (sim, open) => {
+    const page = await open();
+    sim.mode = 'quota-after';
+    await submit(page);
+    await status(page, /Save the transaction hash/);
+    const prior = await marker(page);
+    assert.ok(prior);
+    sim.mode = 'pending';
+    await field(page, 'check').click();
+    await status(page, /pending or not yet visible/);
+    assert.equal(await marker(page), prior);
+    assert.deepEqual(sim.receipts, [[hash]]);
+    sim.mode = 'mined';
+    await field(page, 'check').click();
+    await status(page, /Shielded 0\.01 ETH/);
+    assert.equal(await marker(page), null);
+    assert.deepEqual(sim.receipts, [[hash], [hash]]);
+    assert.equal(sim.sends.length, 1);
+  });
+
+  await scenario('a failed IndexedDB open cannot hide a pending shield on reload', async (sim, open) => {
+    const page = await open();
+    await submit(page);
+    await status(page, /outcome unknown/);
+    const prior = await marker(page);
+    assert.ok(prior);
+    await page.reload();
+    await page.evaluate(() => {
+      window.scanFailures = 0;
+      const openDB = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (name, ...args) {
+        if (name !== 'tacit-pool-v2') return openDB.call(this, name, ...args);
+        window.scanFailures++;
+        throw new DOMException('blocked', 'SecurityError');
+      };
+    });
+    await mount(page);
+    assert.ok(await page.evaluate(() => window.scanFailures > 0));
+    assert.match(await field(page, 'detail').textContent(), /No transaction hash/);
+    await submit(page);
+    await status(page, /outcome unknown/);
+    assert.equal(await marker(page), prior);
+    assert.equal(sim.sends.length, 1);
+  });
 
   await scenario('journal write failures before and after handoff', async (sim, open) => {
     const page = await open();

@@ -218,12 +218,61 @@ fn relay_round_trip_matches_reference() {
 
 #[test]
 fn two_burns_keep_their_fees_and_order() {
-    let mut ws = [first(), second()];
-    let (burn, pool) = prepare(&mut ws);
-    for _ in 0..2 {
-        assert_eq!(native(&ws, burn, pool), expected(&ws, burn, pool));
-        ws.reverse();
+    for mut ws in [[first(), second()], [second(), first()]] {
+        let (burn, pool) = prepare(&mut ws);
+
+        // Only compare after the reference has built its own roots and paths.
+        // The second insertion can change the first burn's successor.
+        let mut notes = cxfer_core::KeccakTreeAccumulator::new();
+        let mut burns = cxfer_core::UtxoAccumulator::new();
+        for w in &ws {
+            assert_eq!(w.note_index, notes.next_index());
+            notes.append(&note(w));
+            burns.insert(&id(w), &destination(w));
+        }
+        assert_eq!(pool, notes.root());
+        assert_eq!(burn, burns.root());
+        for w in &ws {
+            assert_eq!(
+                burns.membership(&id(w)),
+                Some((w.burn_index as usize, w.burn_next, destination(w)))
+            );
+        }
+
+        // Mint order is independent of insertion order.
+        for _ in 0..2 {
+            assert_eq!(native(&ws, burn, pool), expected(&ws, burn, pool));
+            ws.reverse();
+        }
     }
+}
+
+#[test]
+fn isolate_target_membership_and_opening_checks() {
+    // The unbound note leaf does not depend on the deployment. Change only
+    // the verifier's binding so the original burn ID and both paths stay valid.
+    let mut ws = [first()];
+    let (burn, pool) = prepare(&mut ws);
+    let check = |chain: Word, rows: &[MintWitness]| verify_mints(&chain, &burn, &pool, rows).err();
+    assert_eq!(check(binding(), &ws), None);
+    let other = hash(&[&word(2), &GATE]);
+    assert_eq!(
+        check(other, &ws),
+        Some("mint: the burn targets another deployment")
+    );
+
+    let mut wrong_path = ws.clone();
+    wrong_path[0].note_path[0][0] ^= 1;
+    assert_eq!(
+        check(binding(), &wrong_path),
+        Some("mint: burned note is not a member of the attested note tree")
+    );
+
+    ws[0].total_units += 1;
+    assert_eq!(
+        check(binding(), &ws),
+        Some("mint: the commitment does not open to the claimed value")
+    );
 }
 
 #[test]

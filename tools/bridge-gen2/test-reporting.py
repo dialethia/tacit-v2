@@ -26,11 +26,12 @@ class Reporting(unittest.TestCase):
                   "b/ziren/crates/prover/examples/placeholder", "elf/mint-e4e7.elf", "stdin/mint.bin"):
             put(self.box / f)
         put(self.box / "g/contracts/ziren/pool-s/streams/mint.pv.hex", "0x1234")
-        put(self.bin / "sha256sum", 'echo "${CATALOG:-0a854f6f368da9f2eba0c91f3c524421b64b0bcfba94404b9c5865028f6e94fc}"', True)
+        put(self.bin / "sha256sum", 'if [ "$1" != crates/prover/vk_map.bin ]; then PATH=/usr/bin:/bin; if command -v sha256sum >/dev/null; then exec sha256sum "$@"; fi; exec shasum -a 256 "$@"; fi\n'
+            'echo "${CATALOG:-0a854f6f368da9f2eba0c91f3c524421b64b0bcfba94404b9c5865028f6e94fc}"', True)
         put(self.bin / "nice", 'shift 2; exec "$@"', True)
         put(self.bin / "cargo", 'echo simulated-build; exit "${BUILD:-0}"', True)
-        put(release / "examples/exec_dump", 'echo EXEC_OK; echo PV_HEX "${PV:-1234}"; exit "${EXEC:-0}"', True)
-        put(release / "prove_dump", 'echo "${MARK:-COMPRESS_OK}"; echo fake > out/compressed.bin; exit "${COMPRESS:-0}"', True)
+        put(release / "examples/exec_dump", 'echo "${EXEC_MARK:-EXEC_OK}"; echo PV_HEX "${PV:-1234}"; exit "${EXEC:-0}"', True)
+        put(release / "prove_dump", 'echo "${MARK:-COMPRESS_OK}"; echo "${DATA-fake}" > out/compressed.bin; exit "${COMPRESS:-0}"', True)
         put(release / "examples/zk_shrink", 'test -s out/proof.bin || exit 9; exit "${SHRINK:-0}"', True)
 
     def invoke(self, script="prove", expected=0, **env):
@@ -40,6 +41,7 @@ class Reporting(unittest.TestCase):
                              env=dict(HOME=str(self.root), PATH=os.defpath, **env),
                              capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode, expected, run.stdout + run.stderr)
+        self.output = run.stdout
         if script == "prove":
             log = self.work / "prove.log"
             lines = log.read_text().splitlines() if log.exists() else []
@@ -88,9 +90,63 @@ class Reporting(unittest.TestCase):
     def test_retry_does_not_report_prior_success(self):
         self.invoke()
         self.invoke(expected=40, SHRINK_ONLY="1", SHRINK="40")
-        previous, = self.work.glob("prove.log.previous.*")
+        previous, = self.work.glob("previous.*/prove.log")
         self.assertIn("PROVE_ALL_DONE mint", previous.read_text())
         self.invoke(SHRINK_ONLY="1", COMPRESS="42")
+
+
+    def test_missing_build_sources_after_success(self):
+        for script, source in (("build-prove", "exec_dump.rs"), ("build-vkprint", "vk_print.rs")):
+            with self.subTest(script=script):
+                self.invoke(script)
+                (self.box / source).unlink()
+                self.invoke(script, 1)
+                previous, = self.box.glob(script + ".previous.*")
+                for suffix in (".log", ".start", ".end"):
+                    self.assertFalse((self.box / (script + suffix)).exists())
+                    self.assertTrue((previous / (script + suffix)).is_file())
+
+    def test_catalog_failure_retires_build_log(self):
+        self.invoke("build-prove")
+        self.invoke("build-prove", 1, CATALOG="wrong")
+        self.assertFalse((self.box / "build-prove.log").exists())
+        self.assertFalse((self.box / "build-prove.end").exists())
+
+    def test_early_stop_archives_previous_results(self):
+        self.invoke()
+        (self.work / "zk/packet").write_text("previous")
+        self.invoke(expected=1, EXEC_MARK="missing")
+        self.assertIn("NO EXEC_OK", self.output)
+        previous, = self.work.glob("previous.*")
+        for name in ("prove.log", "shrink.log", "shrink.end", "prove.start", "out/proof.bin", "zk/packet"):
+            self.assertFalse((self.work / name).exists())
+            self.assertTrue((previous / name).is_file())
+
+    def test_failed_compression_cannot_reuse_old_proof(self):
+        self.invoke()
+        self.invoke(expected=38, COMPRESS="38", DATA="partial")
+        self.assertFalse((self.work / "out/proof.bin").exists())
+        self.invoke(expected=1, SHRINK_ONLY="1")
+        self.assertFalse((self.work / "shrink.start").exists())
+
+    def test_mixed_pair_and_wrong_prefix(self):
+        self.invoke()
+        proof = self.work / "out/proof.bin"
+        original = proof.read_bytes()
+        for wrong in (original + b"extra", b"X" + original[1:]):
+            proof.write_bytes(wrong)
+            self.invoke(expected=1, SHRINK_ONLY="1")
+            self.assertFalse((self.work / "shrink.start").exists())
+
+    def test_changed_inputs_do_not_rebase_retry(self):
+        self.invoke(expected=39, SHRINK="39")
+        source = self.box / "stdin/mint.bin"
+        source.write_bytes(b"different")
+        for _ in range(2):
+            self.invoke(expected=1, SHRINK_ONLY="1")
+            self.assertFalse((self.work / "shrink.start").exists())
+        source.write_bytes(b"")
+        self.invoke(SHRINK_ONLY="1")
 
 
 if __name__ == "__main__":

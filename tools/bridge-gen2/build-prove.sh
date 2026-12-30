@@ -3,6 +3,14 @@
 set -euo pipefail
 export PATH=$HOME/.cargo/bin:/root/go1.25/bin:/root/.zkm-toolchain/rust-toolchain-x86-64-unknown-linux-gnu-20260917/bin:$PATH
 export ZIREN_ZKM_CC=mipsel-zkm-zkvm-elf-gcc
+# Retire earlier diagnostics before any preflight can fail.
+previous=
+for file in /root/c/build-prove.{log,start,end}; do
+  if [ -e "$file" ]; then
+    if [ -z "$previous" ]; then previous=$(mktemp -d /root/c/build-prove.previous.XXXXXX); fi
+    mv "$file" "$previous/"
+  fi
+done
 cd /root/c/b/ziren
 [ "$(sha256sum crates/prover/vk_map.bin | cut -d' ' -f1)" = 0a854f6f368da9f2eba0c91f3c524421b64b0bcfba94404b9c5865028f6e94fc ] || { echo "catalog sha mismatch"; exit 1; }
 cp /root/c/exec_dump.rs crates/prover/examples/exec_dump.rs

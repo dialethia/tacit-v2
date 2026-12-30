@@ -5,7 +5,13 @@ box paths (`/root/c/...`); `gen-streams.sh`, `pin-streams.sh`, `geth-gas.py` and
 
 Check the exit status of `build-prove.sh`, `build-vkprint.sh` and `prove.sh`. The `.end` timestamps mark when commands
 stopped, including on failure. Only a successful shrink appends `PROVE_ALL_DONE` to the current `prove.log`. On a rerun,
-the previous log moves to `prove.log.previous.*`, including for `SHRINK_ONLY=1`. Run one job per witness directory at a time.
+old logs and timestamps move to `previous.*` in the witness directory or `build-<tool>.previous.*` beside the build logs.
+The witness archive also keeps the previous `zk/` and, for a full run, `out/` and `inputs.sha256`. Allow disk space for these
+archives. Run one job per directory at a time. If archiving fails, stop and check permissions before relying on any logs.
+
+`SHRINK_ONLY=1` requires the original `inputs.sha256` to match the current inputs and `out/proof.bin` to contain the
+expected prefix followed by exactly `out/compressed.bin`. A mismatch requires restoring a consistent set or a full run.
+These consistency checks do not authenticate the source of the files.
 From the repository root, `python3 -IB tools/bridge-gen2/test-reporting.py` checks this behavior with offline stubs.
 
 Order:

@@ -121,6 +121,44 @@ await t('a reload does not forget a spend on its way: the next spend takes its n
   assert.equal(other.balance(ETH), 0n);
 });
 
+await t('a short rescan cannot forget an earlier payment even if a different note covers the retry', async () => {
+  for (const reload of [false, true]) {
+    const chain = fakeChain(), scanStore = memStore();
+    chain.shield(5n, 500n, keys.depositInner(0));
+    chain.shield(6n, 100n, keys.depositInner(1));
+    chain.head = 8n;
+    let fee = 10n;
+    const relay = relayOf(() => fee, () => ({ state: 'queued' }));
+    const wallet = () => open(ROOT, chain, relay, { scanStore });
+    const send = w => w.send({ to: payee.address, asset: ETH, units: 90n });
+    const w = wallet();
+    await send(w);
+    const first = txs(relay)[0].nf[0];
+    assert.ok(first !== 0n && w.notes(ETH).find(n => n.v === 100n).pending);
+    chain.head = 5n;
+    await w.rescan();
+    assert.equal(w.balance(ETH), 500n);
+    fee = 12n;
+    const retry = reload ? wallet() : w;
+    await assert.rejects(send(retry), { missingPaymentInputs: true });
+    await assert.rejects(retry.send({ to: payee.address, asset: ETH, units: 90n, self: { from: '0x' + '41'.repeat(20) } }), { missingPaymentInputs: true });
+    // An independent copy of this same short scan can still pay someone else.
+    const alternate = relayOf(() => fee, () => ({ state: 'queued' }));
+    const copy = open(ROOT, chain, alternate, { scanStore: memStore(scanStore.m) });
+    await copy.send({ to: other.address, asset: ETH, units: 90n });
+    assert.equal(alternate.sent.length, 1);
+    assert.equal(relay.sent.length, 1);
+    chain.head = 8n;
+    await send(retry);
+    assert.ok(txs(relay)[1].nf.includes(first));
+    chain.transact(9n, txs(relay)[0]);
+    chain.head = 10n;
+    await retry.sync();
+    await send(retry);
+    assert.ok(!txs(relay)[2].nf.includes(first), 'observed spend releases the earlier constraint');
+  }
+});
+
 await t('a spend the chain reverted: its notes stay out for as long as the relayer holds them, across a reload, and other notes spend', async () => {
   const chain = fakeChain();
   chain.shield(5n, 100n, keys.depositInner(0)); chain.shield(6n, 500n, keys.depositInner(1)); chain.head = 8n;

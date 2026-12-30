@@ -80,6 +80,11 @@ async function mount(page, failure = '') {
     });
     await wallet.sync();
     if (wallet.balance(ETH) !== 600n) throw Error('unexpected opening balance');
+    window.shortScan = async () => {
+      chain.head = 4n;
+      await wallet.rescan();
+      return wallet.balance(ETH) === 0n;
+    };
     window.pay = async (price, action) => {
       fee = BigInt(price);
       mode = action;
@@ -213,6 +218,18 @@ try {
       return 'retry';
     });
   }
+  await scenario('lagging rescan and reload after lost response', async open => {
+    const a = await open();
+    assert.equal(await pay(a, 10, 'lost'), 'lost');
+    const before = await a.evaluate(() => window.journalInputs());
+    assert.ok(before.length > 0);
+    assert.equal(await a.evaluate(() => window.shortScan()), true);
+    assert.deepEqual(await a.evaluate(() => window.journalInputs()), before);
+    await a.reload();
+    await mount(a);
+    assert.equal(await pay(a, 12), 'queued');
+    return 'retry';
+  });
   await scenario('peer opened after lost response', async open => {
     const a = await open();
     assert.equal(await pay(a, 10, 'lost'), 'lost');

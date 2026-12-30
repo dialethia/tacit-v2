@@ -393,9 +393,9 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       scanner = fresh(scanner.gap);
     }
     for (const nf of pending) if (scanner.byNf.get(nf)?.spent) pending.delete(nf);
-    // a spend one of whose notes is spent cannot land any more (it did, or another spend of that note); nor can one whose notes are not on
-    // this chain. It holds nothing from then on: a note of it that the other spend did not take is offered again
-    const live = tied.filter((g) => [...g.nfs].some((nf) => scanner.byNf.has(nf)) && ![...g.nfs].some((nf) => scanner.byNf.get(nf)?.spent));
+    // Seeing an input spent rules out another landing. Absence alone cannot:
+    // even a matching root may describe a block before the inputs existed.
+    const live = tied.filter((g) => ![...g.nfs].some((nf) => scanner.byNf.get(nf)?.spent));
     let changed = live.length !== tied.length;
     for (const g of tied) if (!live.includes(g)) for (const nf of g.nfs) pending.delete(nf);
     tied.splice(0, tied.length, ...live);
@@ -432,6 +432,11 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     // out of relayed spends, so a second payment to the same one through the relayer would not exclude the first
     const paid = paidMark({ asset, fn, exit, recipient, payee, exitData, show });
     const same = paid == null ? [] : tied.filter((g) => g.paid.includes(paid));
+    // Do not substitute unrelated funds when no input of a prior payment is
+    // visible. Keep other recipients usable while the scan catches up.
+    if (same.some(g => ![...g.nfs].some(nf => scanner.byNf.has(nf)))) {
+      throw Object.assign(new Error('This scan is missing the notes of an earlier payment to this recipient. Check that payment and scan again with an up-to-date node. Nothing was sent this time.'), { missingPaymentInputs: true });
+    }
     const reverted = same.find((g) => g.until > Date.now());
     // the earlier ones this spend must take a note of, so that both cannot land: reverted, of unknown fate, or with a note free again. All of
     // them: a spend takes two notes, so where no two touch every one, nothing is proven. One on its way is left to land, and the person is

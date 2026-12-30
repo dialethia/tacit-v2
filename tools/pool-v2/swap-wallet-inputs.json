@@ -1,0 +1,15 @@
+{
+  "commit": "1483cf6987e2731e52866541eac57065f75690a9",
+  "sha256": {
+    "contracts/deployments/1.json": "c33663d517d87a1dc0313c632b439f16554a3744cc7db73bf1f64f1ccf30e835",
+    "contracts/deployments/launch-v1-final.env": "e49f6f14d35c223dd6cd287a701b632c61838e7e56d85ce3124cc2302464b7bb",
+    "dapp/adaptor-btc-lock.js": "644ea2bf1c6d418d7ef8659625c0a35091cf2f1b568f4cb308bcff7b86fc5e53",
+    "dapp/adaptor-signature.js": "c65337143289ba1ce08062478844e63693320db69909004f060a372499675ebe",
+    "dapp/adaptor-xswap.js": "cf9b91029a2eed4dc7aca74aaa4462e3a980ba496155755e30ecfe7171cd46f4",
+    "dapp/bitcoin-taproot-wallet.js": "f8cff6b74ca1f6bac9b09e4440f444282157d1fb14fe20428f615dbe9f244904",
+    "dapp/bulletproofs-plus.js": "ad6af29c2c8cd406e9ec557ae598ddc577cb941e4bf724a61e2533791fdbca8e",
+    "dapp/bulletproofs.js": "6164a4bbcc2834ed78ce08414cce45a1f69e12cc5d3260b42f940d3d5a238831",
+    "dapp/vendor/tacit-deps.min.js": "97254d69fbde8ef54c107f9e1326ac3ab296d14cf4912c5ff0aa438f6a6e81fe",
+    "dapp/vendor/tacit-pq.min.js": "feb038a52d2961de84794c1637bc0d4ad600b65167b555f6fb9ee4fed91708aa"
+  }
+}

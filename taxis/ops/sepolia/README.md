@@ -260,6 +260,16 @@ together. `taxis open` is the main tool as it is: it reads the parameters from e
 
 ### The steps, and what each waits for
 
+Step 08 checks each maker's slot against the note computed from its local `checked.bin` and `proof.bin`.
+Only an explicit zero permits submission. A missing reply after RPC retries, malformed value or different
+note stops the run. If a successful send remains unconfirmed after polling, check the transaction and
+the slot on a current node before clearing `FAILED`. Keep the original files. On restart a matching
+note skips the send. If the node loses the send response before reporting a receipt, the driver
+can still retry after zero reads. Check the transaction history before manually retrying.
+
+Run `python3 -B taxis/ops/sepolia/test-redeem-share.py` offline with Bash and
+Foundry's `cast` to exercise this step with simulated reads and sends.
+
 | step | what it runs | waits for |
 |---|---|---|
 | `00-tools` | checks the tools, the circuit files, the node and the wallet | |

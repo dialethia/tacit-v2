@@ -66,7 +66,7 @@ import { Scanner } from './scan.js';
 import { buildSpend, shapeOf, inputsFor } from './spend.js';
 import { readVerifier, readFastOff, maxTokens, txGasLimit } from './dualmode.js';
 import { txCall, shieldCall, selector, SEL, VIEW, word, exitData as exitDataOf, decodeSwapShield, decodeV2Deposit } from './abi.js';
-import { ASSET, ETH_UNIT, R, toBytes, innerOf, MAX_UNITS } from './model.js';
+import { ASSET, ETH_UNIT, R, toBytes, innerOf, leafOf, MAX_UNITS } from './model.js';
 import { keccak_256, bytesToHex, hexToBytes } from '../vendor/tacit-deps.min.js';
 import { prf, open, MEMO_LEN } from './memo.js';
 
@@ -182,6 +182,12 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const storageError = () => new Error('Cannot read or save shield history. Check your Ethereum wallet before trying again.');
   const shieldHistory = {
     name: shieldName,
+    matchesDeposit(record, event) {
+      const inner = keys.depositInner(record.deposit);
+      return event?.kind === 'Shielded' && event.asset === ASSET.ETH && event.from === record.from &&
+        event.units === BigInt(record.units) && event.inner === inner && event.memo.length === 0 &&
+        event.leaf === leafOf(ASSET.ETH, event.units, inner);
+    },
     async read() {
       const raw = store?.get(shieldName);
       if (raw === null) return null;
@@ -197,7 +203,10 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
         if (store.get(shieldName) !== null) throw storageError();
         return;
       }
-      if (Number(store?.get(key)) !== record.deposit + 1) throw storageError();
+      // A later reservation can advance the counter while the provider has the prompt.
+      const counter = Number(store?.get(key));
+      if (!Number.isSafeInteger(counter) || counter < record.deposit + 1 ||
+          (!record.hash && counter !== record.deposit + 1)) throw storageError();
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await shieldKey(), new TextEncoder().encode(JSON.stringify(record)));
       const raw = bytesToHex(iv) + bytesToHex(new Uint8Array(ct));

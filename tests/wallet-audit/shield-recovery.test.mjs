@@ -129,12 +129,12 @@ test('lost reply survives reload, blocks retry and needs explicit acknowledgemen
   await b.submit();
   assert.equal(s.calls.length, 1);
   assert.equal(b.wallet.nextDeposit(), 1);
-  globalThis.confirm = () => false;
   await b.nodes.ack.click();
+  b.nodes.keep.click();
   await b.submit();
   assert.equal(s.calls.length, 1);
-  globalThis.confirm = () => true;
   await b.nodes.ack.click();
+  await b.nodes.clear.click();
   assert.equal(s.calls.length, 1);
   s.send = () => hash;
   await b.submit();
@@ -171,7 +171,7 @@ test('known hash survives reload encrypted, receipt checks never resend', async 
   s.network = '0x2';
   s.receipt = () => mined;
   await b.nodes.check.click();
-  assert.match(b.status(), /unknown/);
+  assert.match(b.status(), /Switch.*unknown/);
   s.network = '0x1';
   await b.nodes.check.click();
   assert.match(b.status(), /Shielded/);
@@ -271,4 +271,107 @@ test('invalid submission response cannot silently reopen the form', async () => 
   await a.submit();
   assert.match(a.status(), /unknown/);
   assert.equal(s.calls.length, 1);
+});
+
+test('bundled success needs the exact Shielded event for this reservation', async () => {
+  const s = browser(),
+    a = await s.mount();
+  const outer = { ...mined, from: pool, to: from };
+  s.receipt = () => outer;
+  await a.submit();
+  const data = s.calls[0].data;
+  const chain = fakeChain();
+  chain.shield(10n, 1000000n, BigInt('0x' + data.slice(138, 202)));
+  const raw = chain.logs[0].raw;
+  const event = {
+    ...raw,
+    address: pool,
+    blockHash: mined.blockHash,
+    transactionHash: hash,
+    topics: [raw.topics[0], raw.topics[1], '0x' + '00'.repeat(12) + from.slice(2)],
+  };
+  for (const patch of [
+    { removed: true },
+    { address: from },
+    { transactionHash: 'wrong' },
+    { blockHash: 'wrong' },
+    { topics: raw.topics },
+    { data: raw.data.slice(0, 194) + '0'.repeat(64) + raw.data.slice(258) },
+  ]) {
+    s.receipt = () => ({ ...outer, logs: [{ ...event, ...patch }] });
+    await a.nodes.check.click();
+    assert.match(a.status(), /unknown/);
+  }
+  s.receipt = () => ({ ...outer, logs: [event] });
+  await a.nodes.check.click();
+  assert.match(a.status(), /Shielded/);
+  assert.equal(s.calls.length, 1);
+});
+
+test('advancing the counter during approval still saves the hash', async () => {
+  const s = browser(),
+    a = await s.mount();
+  s.send = () => {
+    a.wallet.reserveInner();
+    return hash;
+  };
+  s.receipt = () => {
+    throw Error('offline');
+  };
+  await a.submit();
+  const b = await s.mount();
+  assert.equal(b.wallet.nextDeposit(), 2);
+  assert(b.nodes.detail.textContent.includes(hash));
+});
+
+test('corrupt warning reset requires separate consent, retains counter and other data', async () => {
+  const s = browser(),
+    a = await s.mount();
+  s.send = () => null;
+  await a.submit();
+  const key = a.wallet.shieldHistory.name;
+  s.memory.set(key, 'bad');
+  const b = await s.mount();
+  assert.match(b.nodes.detail.textContent, /unreadable/);
+  await b.nodes.clear.click();
+  assert.equal(s.memory.get(key), 'bad');
+  await b.nodes.ack.click();
+  s.memory.set(key, 'different');
+  await b.nodes.clear.click();
+  assert.equal(s.memory.get(key), 'different');
+  await b.nodes.ack.click();
+  await b.nodes.clear.click();
+  assert.equal(s.memory.has(key), false);
+  assert.equal(b.wallet.nextDeposit(), 1);
+  assert.equal(s.calls.length, 1);
+});
+
+test('refresh reflects changes from another tab and invalidates stale consent', async () => {
+  const s = browser(),
+    a = await s.mount(),
+    b = await s.mount();
+  s.send = () => null;
+  await a.submit();
+  await b.nodes.refresh.click();
+  assert.equal(b.nodes.previous.hidden, false);
+  await b.nodes.ack.click();
+  await a.nodes.ack.click();
+  await a.nodes.clear.click();
+  await a.submit();
+  await b.nodes.clear.click();
+  assert.equal(b.nodes.previous.hidden, false);
+  await a.nodes.ack.click();
+  await a.nodes.clear.click();
+  await b.nodes.refresh.click();
+  assert.equal(b.nodes.previous.hidden, true);
+  assert.equal(s.calls.length, 2);
+});
+
+test('failed current sync refuses to shield even after a successful scan', async () => {
+  const s = browser(),
+    a = await s.mount();
+  s.offline = true;
+  await a.submit();
+  assert.match(a.status(), /scan offline/);
+  assert.equal(s.calls.length, 0);
 });

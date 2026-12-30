@@ -237,6 +237,7 @@ export function mountPoolV2Card(el, host = {}) {
 <div><div class="pv2-bal" data-pv2="balance" aria-live="polite">…</div><div>${Number(config.chainId) === 1 ? '' : `${esc(chainName(config.chainId))} `}ETH in pool v2</div></div>
 <div><label for="pv2-addr">Your pool v2 address</label><textarea id="pv2-addr" readonly data-pv2="address">${esc(w.address)}</textarea>
 <div class="pv2-row"><button type="button" data-pv2="copy">Copy address</button><button type="button" data-pv2="refresh">Refresh</button><button type="button" data-pv2="further" title="A new device finds deposits up to 20 numbers past the last one it found. This looks ${WIDE_GAP} past.">Look further for deposits</button></div></div>
+<div data-pv2="previous" hidden><p data-pv2="detail"></p><button type="button" data-pv2="check">Check receipt</button> <button type="button" data-pv2="ack">I checked my wallet</button></div>
 <form data-pv2="shield"><label for="pv2-sa">Shield ETH from your Ethereum wallet</label><div class="pv2-row"><input id="pv2-sa" name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off"><button>Shield</button></div></form>
 <form data-pv2="send"><label for="pv2-to">Send privately to a pool v2 address</label><textarea id="pv2-to" name="to" placeholder="tacitp2:…"></textarea><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to send in ETH"><button>Send</button></div><label class="pv2-self"><input type="checkbox" name="self"> Send it from my own Ethereum wallet (no relayer; you pay the gas, and your account shows as the sender)</label></form>
 <form data-pv2="withdraw"><label for="pv2-wd">Withdraw to an Ethereum address</label><input id="pv2-wd" name="to" placeholder="0x…" autocomplete="off"><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to withdraw in ETH"><button>Withdraw</button></div><label class="pv2-self"><input type="checkbox" name="self"> Send it from my own Ethereum wallet (no relayer; you pay the gas, and your account shows as the sender)</label></form>
@@ -251,7 +252,16 @@ export function mountPoolV2Card(el, host = {}) {
     if (busy) return;
     busy = true;
     card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-    try { status(label); const done = await f(ev?.target); await refresh(); status(done); } catch (e) { status((e?.message || String(e)) + (e?.ownAccount ? OWN_HINT : ''), true); } finally {
+    try {
+      status(label);
+      const done = await f(ev?.target);
+      try { await refresh(); } catch (e) {
+        if (!done) throw e;
+        status(done + ' Balance refresh failed. Refresh before making another payment.', true);
+        return;
+      }
+      status(done);
+    } catch (e) { status((e?.message || String(e)) + (e?.ownAccount ? OWN_HINT : ''), true); } finally {
       busy = false; card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
     }
   };
@@ -273,29 +283,99 @@ export function mountPoolV2Card(el, host = {}) {
     const more = w.balance(ETH) - had;
     return more > 0n ? `Found ${formatUnits(more)} ETH more` : 'Nothing more found';
   }));
-  $('shield').addEventListener('submit', run('Waiting for your Ethereum wallet…', async (f) => {
+  const history = w.shieldHistory;
+  let volatileRecord = null;
+  const showShield = (r) => {
+    $('previous').hidden = !r;
+    $('check').hidden = !r?.hash;
+    $('detail').textContent = r ? `Previous shield of ${formatUnits(BigInt(r.units))} ETH. ${r.hash ? 'Transaction ' + r.hash : 'No transaction hash returned.'} Check your Ethereum wallet before shielding again. A second deposit could also land.` : '';
+  };
+  const uncertain = 'Shield outcome unknown. Check your Ethereum wallet before trying again.';
+  // Serialize read / reserve / handoff across cards and tabs for this wallet and pool.
+  const exclusive = (action) => async (f) => {
+    if (!globalThis.navigator?.locks) throw new Error('Shielding requires a browser with Web Locks to protect pending deposits.');
+    return navigator.locks.request(history.name, { ifAvailable: true }, async (lock) => {
+      if (!lock) throw new Error('Another tab is checking or submitting a shield. Check that tab first.');
+      let prior = await history.read();
+      if (prior && volatileRecord?.deposit === prior.deposit && volatileRecord.from === prior.from && !prior.hash) prior = volatileRecord;
+      else volatileRecord = null;
+      showShield(prior);
+      return action(f, prior);
+    });
+  };
+  async function finishShield(eth, record, form, poll = false) {
+    const { hash, from, units } = record;
+    const checkChain = async () => {
+      if (BigInt(await eth.request({ method: 'eth_chainId' })) !== BigInt(config.chainId)) throw new Error(uncertain);
+    };
+    let receipt;
+    try {
+      for (let i = 0; i < (poll ? 600 : 1); i++) {
+        await checkChain();
+        receipt = await eth.request({ method: 'eth_getTransactionReceipt', params: [hash] });
+        if (receipt != null) { await checkChain(); break; }
+        if (poll) await new Promise((ok) => setTimeout(ok, 1000));
+      }
+    } catch { throw new Error(uncertain); }
+    if (receipt == null) return 'Shield pending or not yet visible. Check the receipt again before shielding.';
+    if (receipt.transactionHash?.toLowerCase() !== hash || receipt.from?.toLowerCase() !== from ||
+        receipt.to?.toLowerCase() !== config.pool.toLowerCase() || !['0x0', '0x1'].includes(receipt.status) ||
+        !/^0x[0-9a-f]{64}$/i.test(receipt.blockHash ?? '')) throw new Error(uncertain);
+    const ok = receipt.status === '0x1';
+    const result = (ok ? `Shielded ${formatUnits(BigInt(units))} ETH.` : 'Shield reverted.') + ' Transaction ' + hash;
+    if (ok) form.reset();
+    try { await history.write(null); showShield(null); }
+    catch { return result + ' Could not clear local history.'; }
+    return result;
+  }
+  $('check').addEventListener('click', run('Checking receipt…', exclusive(async (_, prior) => {
+    if (!prior?.hash) return prior ? uncertain : 'No pending shield.';
+    const eth = host.getProvider?.();
+    const accounts = await eth?.request({ method: 'eth_accounts' });
+    if (!accounts?.some((a) => a.toLowerCase() === prior.from)) throw new Error('Reconnect the original Ethereum account to check this shield.');
+    return finishShield(eth, prior, $('shield'));
+  })));
+  $('ack').addEventListener('click', run('Checking shield history…', exclusive(async (_, prior) => {
+    if (!prior) return 'No pending shield.';
+    if (!globalThis.confirm(`Clear the warning for ${formatUnits(BigInt(prior.units))} ETH (${prior.hash ?? 'unknown transaction'})? This does not cancel it. If still pending, another shield could deposit twice.`)) return uncertain;
+    await history.write(null);
+    showShield(null);
+    return 'Warning cleared. No transaction sent.';
+  })));
+  $('shield').addEventListener('submit', run('Waiting for your Ethereum wallet…', exclusive(async (f, prior) => {
+    if (prior) throw new Error(uncertain);
     const units = parseUnits(f.amount.value);
     const eth = host.getProvider?.();
     if (!eth) throw new Error('Connect an Ethereum wallet first');
     const [from] = await eth.request({ method: 'eth_requestAccounts' });
+    if (!/^0x[0-9a-f]{40}$/i.test(from)) throw new Error('Connect an Ethereum account first');
     await onPoolChain(eth, config.chainId);
-    // the deposit number comes after every one the pool shows as used. A node that fails now does not stop a wallet that has read the pool
-    // before; one that never has is refused by shieldCall
-    await w.sync().catch(() => {});
-    await w.checkShield(ETH, ETH_UNIT); // a pool that does not take ETH at this unit would revert the deposit
+    await w.sync();
+    await w.checkShield(ETH, ETH_UNIT);
     const c = w.shieldCall(ETH, units, ETH_UNIT);
-    // the chain id again in the transaction: a wallet that checks it refuses to send if the chain changed after the check above
+    const record = { deposit: c.deposit, from: from.toLowerCase(), units: String(units), hash: null };
+    try { await history.write(record); } catch (e) { w.releaseDeposit(c.deposit); throw e; }
+    showShield(record);
     const chainId = '0x' + BigInt(config.chainId).toString(16);
     let hash;
-    try { hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: c.to, data: c.data, value: '0x' + c.value.toString(16), chainId }] }); } catch (e) {
-      w.releaseDeposit(c.deposit); // refused or failed before it was sent: the deposit number goes back
-      throw e;
+    try { hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: c.to, data: c.data, value: '0x' + c.value.toString(16), chainId }] }); }
+    catch (e) {
+      if (e?.code !== 4001) throw new Error(uncertain);
+      await history.write(null);
+      showShield(null);
+      w.releaseDeposit(c.deposit);
+      return 'Shield cancelled. Nothing sent.';
     }
-    status('Shielding…');
-    await waitOwnReceipt(eth, hash);
-    f.reset();
-    return `Shielded ${formatUnits(units)} ETH`;
-  }));
+    if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash) || BigInt(hash) === 0n) throw new Error(uncertain);
+    record.hash = hash.toLowerCase();
+    showShield(record);
+    try { await history.write(record); } catch {
+      volatileRecord = record;
+      throw new Error(uncertain + ' Save the transaction hash before leaving.');
+    }
+    status('Shield pending. Waiting for your Ethereum wallet…');
+    return finishShield(eth, record, f, true);
+  })));
   // the relayer keeps a spend and sends it on its next round: follow it until it is mined
   async function landed(r, f) {
     f.reset();
@@ -336,6 +416,9 @@ export function mountPoolV2Card(el, host = {}) {
     const r = await w.withdraw({ recipient, asset: ETH, units });
     return `Withdrawn. Relayer fee ${formatUnits(r.fee)} ETH. Transaction ${await landed(r, f)}`;
   }));
-  run('Reading pool v2…', async () => '')();
+  run('Reading pool v2…', async () => {
+    try { showShield(await history.read()); } catch { return 'Shield history unavailable. Check your Ethereum wallet before shielding.'; }
+    return '';
+  })();
   return { refresh, wallet: () => w };
 }

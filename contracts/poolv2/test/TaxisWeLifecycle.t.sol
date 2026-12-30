@@ -911,7 +911,7 @@ contract TaxisSeatLifecycleTest is TaxisWeLifecycleKind2Test {
         // the script's own check key is the file-check program's (`DeployTaxisSeatGate.CHECK_VKEY_PIN`, taxis/filecheck-guest
         // as repro/taxis-guests.sh builds it), which this gate's draw was not built with
         keyed = new GateKeyOnlyDeploy();
-        require(keyed.checkVkeyPin() == 0x004315559696e42a108e536a05938ea30bfa024a632cfd68f2cbca42a9404b4b, "CHECK_VKEY is not the file-check program's key");
+        require(keyed.checkVkeyPin() == 0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852, "CHECK_VKEY is not the file-check program's key");
         vm.expectRevert(bytes("the gate's value: CHECK_VKEY()"));
         keyed.seatValues(g, address(relay));
         DeployPoolV2 d = new PinnedSeatDeploy();

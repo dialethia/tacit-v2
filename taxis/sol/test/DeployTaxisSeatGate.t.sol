@@ -193,7 +193,7 @@ contract DeployTaxisSeatGateTest {
         none.terms();
         // and the script itself pins the key of the file-check program as repro/taxis-guests.sh builds it
         DeployTaxisSeatGate s = new DeployTaxisSeatGate();
-        require(s.checkVkeyPin() == 0x004315559696e42a108e536a05938ea30bfa024a632cfd68f2cbca42a9404b4b, "the check key the script pins");
+        require(s.checkVkeyPin() == 0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852, "the check key the script pins");
         require(s.terms().checkVkey == s.checkVkeyPin(), "on Ethereum the draw's check key is the pin");
     }
 

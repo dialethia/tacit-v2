@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rebuild the two txBTC SP1 programs byte for byte and check their sha256 (and, with a key host, their program keys):
 #   taxis-filecheck     the file-check program, taxis/filecheck-guest; its pins are in this script:
-#                       e932852d...  (395,560 bytes)   program key 0x00431555...4b4b
+#                       76d8f39d...  (444,632 bytes)   program key 0x009e0d49...4852
 #   taxis-gate-mainnet  the mainnet gate program, taxis/gate/program built `--no-default-features --features mainnet`; its pins
 #                       (program_tree, core_tree, elf_sha256, vkey) are read from taxis/gate/mainnet-pin.json, and a null one
 #                       is printed, not compared (taxis/gate/build-mainnet.sh runs this script and fills them with --write)
@@ -45,10 +45,10 @@ TC_SHA256=99e68dd864dd7ee9688333346b428452c705d82a11098e51146389417e0c82c6
 CARGO_VER=1.93.0
 CARGO_URL=https://static.rust-lang.org/dist/cargo-$CARGO_VER-x86_64-unknown-linux-gnu.tar.xz
 CARGO_SHA256=c23de3ae709ff33eed5e4ae59d1f9bcd75fa4dbaa9fb92f7b06bfb534b8db880
-FILECHECK_TREE=faaf606a79d94e323c4d1fb38dcb24207a4c4c86   # taxis/filecheck-guest
+FILECHECK_TREE=df31f23aee24586da0d134d28ed2928a4dec7d11   # taxis/filecheck-guest
 FCORE_TREE=5803b8601255f57c88772010ac94b421ad9ce63d       # taxis/filecheck-core
-FILECHECK_SHA256=e932852db0f0efd4ccf797fbf8ab33c8fccf921b528db1534458b6fe4254ca55
-FILECHECK_KEY=0x004315559696e42a108e536a05938ea30bfa024a632cfd68f2cbca42a9404b4b
+FILECHECK_SHA256=76d8f39d9cace8e20834b3b57716ada58676a6af7a49817c7f72a4e42f7205ce
+FILECHECK_KEY=0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852
 GATE_FEATURES="--no-default-features --features mainnet"
 [ "$(id -u)" = 0 ] || { echo "needs root (chroot)"; exit 2; }
 case "$ONLY" in ""|filecheck|gate) ;; *) echo "ONLY is filecheck or gate"; exit 2;; esac

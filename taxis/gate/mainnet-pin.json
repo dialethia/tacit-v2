@@ -6,8 +6,8 @@
   "bls_port": "https://github.com/z0r0z/sp1 branch bls12-port",
   "bls_port_commit": "b3baaf102f3b174283bac212f17bdfcae5251090",
   "elf_name": "taxis-gate-mainnet",
-  "program_tree": "73b2c92f70bcb6fda1b0dc7d8b8f097aae9763dc",
+  "program_tree": "72bfceb363f311ff6da3e39a46dc2b6ce4960f7c",
   "core_tree": "20a72bfbb6ffd107a499bdbbdcf48b576d457286",
-  "elf_sha256": "2e3489142087a284c0782b920972fcb2302dfb4f66c851255acfa1a5128037c3",
-  "vkey": "0x00b782348811d0797c1983e3496c2a6d72f8e525390afda3aebcc6fa072d578e"
+  "elf_sha256": "a7b48fc77895b990e8a8e1f27d354a1c135a64e29402b2ea08771a5510b7846e",
+  "vkey": "0x00696769857076d79a345ccce4a4af027f178d00815cc516c2c8b61748c48c81"
 }

@@ -3,13 +3,14 @@
 The alpha of the pool, the bridge and txBTC is being rehearsed in public before it deploys.
 This page records each rehearsal: what ran, on which chain, and what it cost.
 Every run uses the contracts, scripts, wallet and guest programs of this repository as they are.
-It is updated as runs land. Last update: 2026-12-28, 23:15 UTC.
+It is updated as runs land. Last update: 2026-12-30, 11:00 UTC.
 
 | Run | Chain | State |
 |---|---|---|
 | [1. The whole suite deployed in order](#1-the-whole-suite-deployed-in-order) | fork of Ethereum mainnet | done |
 | [2. A round trip through the bridge](#2-a-round-trip-through-the-bridge) | fork of Ethereum mainnet, private Bitcoin signet | done |
 | [3. txBTC, one full-size lethe](#3-txbtc-one-full-size-lethe) | Sepolia, Bitcoin signet | redeemed with smaller files; full size not yet |
+| [4. The txBTC programs, rebuilt with overflow checks](#4-the-txbtc-programs-rebuilt-with-overflow-checks) | build machine, Ethereum mainnet light client | done |
 
 Ethereum caps one transaction at 16,777,216 gas (EIP-7825). Every figure below is read from a receipt.
 
@@ -144,3 +145,18 @@ A second lethe runs the same steps on the real statement with smaller file param
 - The redemption spend is signet transaction `f7957c1c0c0530e5e9c8e854033e7f0df2c1c0b39b1d55e558c36d24a7765e01`, in block 337184.
 - Sepolia's block headers carry two fields that mainnet's do not yet. The draw contract read the epoch's randomness from such a header as it is.
 - Sepolia prices new contract state as the next fork does: the gate's creation used 62,820,774 gas there, against 9,077,830 on the mainnet fork of run 1.
+
+## 4. The txBTC programs, rebuilt with overflow checks
+
+Both txBTC programs (the file check and the gate) are now built with `overflow-checks = true`: an integer overflow stops
+the program and there is no proof. Their ELFs and keys changed with it. Section 3 ran on the builds before this one.
+
+| | |
+|---|---|
+| File-check program key | `0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852` |
+| Gate program key | `0x00696769857076d79a345ccce4a4af027f178d00815cc516c2c8b61748c48c81` |
+| Builds | each program built twice on one machine, byte for byte the same |
+| File check, run | the toy, tiny and full-size shares are accepted; the full size takes 84,300,532 steps (76,000,000 before) |
+| Gate, light client | from the pinned anchor (slot 15,926,592) to a finalized mainnet head (slot 15,983,232): the test build exits 0, and the production build, given no burn, is refused |
+| New test proofs | one toy and one tiny share, proved under the ceremony's key, in `taxis/tests/data/checked_proof.txt` |
+| Contract tests | the txBTC deploy suites (136) and the lifecycle suites (53) pass with the new keys |

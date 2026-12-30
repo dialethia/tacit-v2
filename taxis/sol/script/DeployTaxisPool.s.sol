@@ -87,7 +87,7 @@ contract DeployTaxisPool {
     /// The gate program's SP1 key: the `vkey` of taxis/gate/mainnet-pin.json, which taxis/gate/build-mainnet.sh rebuilds
     /// from source (the deploy test ties the two). A change to the program unsets both: the file then holds no key, this
     /// is zero, and the run refuses a real chain until the new build's key is written to both.
-    uint256 internal constant GATE_VKEY_PIN = 0x00b782348811d0797c1983e3496c2a6d72f8e525390afda3aebcc6fa072d578e;
+    uint256 internal constant GATE_VKEY_PIN = 0x00696769857076d79a345ccce4a4af027f178d00815cc516c2c8b61748c48c81;
     uint256 internal constant SIZE_PIN = 0;
     uint256 internal constant PER_DAY_PIN = 0;
     uint256 internal constant CONFIRMATIONS_PIN = 0;

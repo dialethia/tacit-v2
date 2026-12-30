@@ -86,7 +86,7 @@ A holder and a redeemer:
 | `SHARE_BLOCKS`, `LIST_BLOCKS` | 3,600 and 14,400 Ethereum blocks from the draw |
 | `SEATS_PIN`, `TAC_PIN`, `GENESIS_PIN` | `0x000000000001c30175A9c8d3f72CD1b756FcD312` (held to `SEATS_CODE_HASH`), `0xA1313eb9f3A445606D9583bcAc3ebeB56a858279`, Bitcoin mainnet's genesis hash |
 | `GATE_VKEY_PIN` | the `vkey` of `../gate/mainnet-pin.json`, which `../gate/build-mainnet.sh` rebuilds from the program's committed source; `test/DeployTaxisWeGate.t.sol` holds the two together, and a change to the program unsets both until it is built again |
-| `CHECK_VKEY_PIN` | `0x004315559696e42a108e536a05938ea30bfa024a632cfd68f2cbca42a9404b4b`: the key of the file-check program, `../filecheck-guest` |
+| `CHECK_VKEY_PIN` | `0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852`: the key of the file-check program, `../filecheck-guest` |
 
 The pool's deploy holds a gate to the same values (`seatValues`), so a value changed in this script is changed in `contracts/poolv2/script/DeployPoolV2.s.sol` too.
 

@@ -54,8 +54,8 @@ contract DeployTaxisSeatGate is DeployTaxisWeGate {
     address internal constant SEATS_PIN = 0x000000000001c30175A9c8d3f72CD1b756FcD312;
     bytes32 internal constant SEATS_CODE_HASH = 0xb49dfb74329965aebd77e35733e4cb6c748c68c6c203c153b243db215783a0cf;
     /// The check program's key: the SP1 program key of taxis/filecheck-guest as repro/taxis-guests.sh builds it (ELF sha256
-    /// e932852db0f0efd4ccf797fbf8ab33c8fccf921b528db1534458b6fe4254ca55), as `taxis-filecheck-prove vkey` prints it
-    bytes32 internal constant CHECK_VKEY_PIN = 0x004315559696e42a108e536a05938ea30bfa024a632cfd68f2cbca42a9404b4b;
+    /// 76d8f39d9cace8e20834b3b57716ada58676a6af7a49817c7f72a4e42f7205ce), as `taxis-filecheck-prove vkey` prints it
+    bytes32 internal constant CHECK_VKEY_PIN = 0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852;
     /// what `TaxisSeatGate` adds to its class's profile
     bytes32 internal constant SEAT_PROFILE = keccak256("tacit-txbtc/seat/profile/v1");
     /// the most members of a lock, the house's maker among them (`TaxisSeatDraw.MAX_MEMBERS`; the deploy test ties the two)

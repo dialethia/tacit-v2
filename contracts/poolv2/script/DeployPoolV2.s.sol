@@ -254,7 +254,7 @@ contract DeployPoolV2 is ZkStack {
     /// repro/taxis-guests.sh builds it). `DeployTaxisSeatGate` pins the same three.
     address internal constant SEATS = 0x000000000001c30175A9c8d3f72CD1b756FcD312;
     bytes32 internal constant SEATS_CODE_HASH = 0xb49dfb74329965aebd77e35733e4cb6c748c68c6c203c153b243db215783a0cf;
-    bytes32 internal constant CHECK_VKEY = 0x004315559696e42a108e536a05938ea30bfa024a632cfd68f2cbca42a9404b4b;
+    bytes32 internal constant CHECK_VKEY = 0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852;
     /// where taxis/sol's build is, from this project's root (foundry.toml lets the scripts read ../../taxis)
     string internal constant TAXIS_OUT = "../../taxis/sol/out/";
 
@@ -813,7 +813,7 @@ contract DeployPoolV2 is ZkStack {
     /// `DeployTaxisWeGate.GATE_VKEY_PIN` holds it (a test here ties this to the file, taxis/sol's tests tie that one).
     /// A change to the program unsets all three, and with zero here no seat gate is taken on a real chain
     address internal constant TAC = 0xA1313eb9f3A445606D9583bcAc3ebeB56a858279;
-    uint256 internal constant GATE_VKEY = 0x00b782348811d0797c1983e3496c2a6d72f8e525390afda3aebcc6fa072d578e;
+    uint256 internal constant GATE_VKEY = 0x00696769857076d79a345ccce4a4af027f178d00815cc516c2c8b61748c48c81;
 
     /// the gate program's key, as `DeployTaxisWeGate.gateVkeyPin` gives it
     function gateVkeyPin() public view virtual returns (uint256) {

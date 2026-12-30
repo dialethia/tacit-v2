@@ -16,8 +16,8 @@ run inside unprivileged containers.
 | bridge guest `pool_s_relay` (SP1) | `sp1-guests.sh` | sha256 `f3d17148…0f2c`, program key `0x00b784ed…2361` | **reproduces** (2026-12-29), byte for byte (541,816 bytes) |
 | bridge guest `pool_s_mint` (SP1) | `sp1-guests.sh` | sha256 `2d1a16e2…9055`, program key `0x009eaf5e…49be` | **reproduces** (2026-12-29), byte for byte (251,456 bytes) |
 | bridge guests `pool_s_relay_ziren`, `pool_s_mint_ziren`, `pool_s_batch_ziren` (Ziren, second generation) | `ziren-guests-e4e7f03c.sh` | sha256 `9d747b1c…e401`, `703869f2…d6f6`, `9b3365b1…263c` (`test/fixtures/bridge-gen2/guests.json`) | **reproduces**: a second, independent full run of the script rebuilt all three to these hashes |
-| txBTC file-check program `taxis-filecheck` (SP1) | `taxis-guests.sh` | sha256 `e932852d…ca55`, program key `0x00431555…4b4b` | **reproduces** (2026-12-27), byte for byte (395,560 bytes) |
-| txBTC gate program `taxis-gate-mainnet` (SP1) | `taxis-guests.sh` (`taxis/gate/build-mainnet.sh` runs it) | `elf_sha256` and `vkey` of `taxis/gate/mainnet-pin.json` | **reproduces** (2026-12-27), byte for byte |
+| txBTC file-check program `taxis-filecheck` (SP1) | `taxis-guests.sh` | sha256 `76d8f39d…05ce`, program key `0x009e0d49…4852` | **reproduces** (2026-12-30), byte for byte (444,632 bytes) |
+| txBTC gate program `taxis-gate-mainnet` (SP1) | `taxis-guests.sh` (`taxis/gate/build-mainnet.sh` runs it) | `elf_sha256` and `vkey` of `taxis/gate/mainnet-pin.json` | **reproduces** (2026-12-30), byte for byte |
 | slow-mode pool guest (fri72) | `fri72-guest.sh` | **pinned and proven**: key `0x002d9103…75b3` (`slow-mode/guest-pin.json`) | ELF sha256 `6a07b22c…f8c1` (270,176 bytes), **reproduces**: built by the script on 2026-12-26 and twice more on a second machine on 2026-12-27, same bytes; **a real n = 3 batch is proved under it** (key `0x002d9103…75b3`, section 5) |
 
 Rows 1 to 5 were run on sources that differ from the tree's only in comments and docstrings (`garnish/verify.yul`,
@@ -210,8 +210,8 @@ The two SP1 programs of txBTC, built without docker by the recipe of section 4 (
 command, flags and remaps, the same chroot):
 
 - `taxis-filecheck`, the file-check program (`taxis/filecheck-guest`, with `taxis/filecheck-core`). Its pins are in the script: the
-  two git trees, the ELF sha256 `e932852db0f0efd4ccf797fbf8ab33c8fccf921b528db1534458b6fe4254ca55` (395,560 bytes) and the program key
-  `0x004315559696e42a108e536a05938ea30bfa024a632cfd68f2cbca42a9404b4b`, the value `CHECK_VKEY_PIN`
+  two git trees, the ELF sha256 `76d8f39d9cace8e20834b3b57716ada58676a6af7a49817c7f72a4e42f7205ce` (444,632 bytes) and the program key
+  `0x009e0d49d3557dbaf8465dc3d43f93e77b110448c893f319f5dd81497b6c4852`, the value `CHECK_VKEY_PIN`
   (`taxis/sol/script/DeployTaxisSeatGate.s.sol`) and `CHECK_VKEY` (`contracts/poolv2/script/DeployPoolV2.s.sol`) carry.
 - `taxis-gate-mainnet`, the mainnet gate program (`taxis/gate/program` built `--no-default-features --features mainnet`, with
   `taxis/gate/core`). Its pins are read from `taxis/gate/mainnet-pin.json` (`program_tree`, `core_tree`, `elf_sha256`, `vkey`), and a
@@ -221,7 +221,7 @@ command, flags and remaps, the same chroot):
 
 | input | where it comes from | check |
 |---|---|---|
-| program sources | `git archive $REV` of `taxis/filecheck-guest`, `taxis/filecheck-core`, `taxis/gate/program` and `taxis/gate/core` (`SRC`/`REV` override; `REV` defaults to `HEAD`) | git trees: `ca592f63…`, `2e804216…` in the script; the gate's two in `mainnet-pin.json` |
+| program sources | `git archive $REV` of `taxis/filecheck-guest`, `taxis/filecheck-core`, `taxis/gate/program` and `taxis/gate/core` (`SRC`/`REV` override; `REV` defaults to `HEAD`) | git trees: `df31f23a…`, `5803b860…` in the script; the gate's two in `mainnet-pin.json` |
 | compiler | the Succinct toolchain tarball of section 4 | sha256 `99e68dd8…82c6` |
 | cargo | cargo 1.93.0, as in section 4 | sha256 `c23de3ae…b880` |
 | crates | each program's `Cargo.lock`, `--locked` | cargo's checksums for crates.io, locked commits for git crates |

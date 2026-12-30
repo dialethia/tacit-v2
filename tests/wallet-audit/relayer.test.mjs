@@ -92,7 +92,9 @@ await t('a spend the relayer refused stays good, so the retry at a new fee takes
   assert.equal(p.balance(ETH), 90n, 'the payee holds the payment once');
   // A second payment must wait until the observed spend settles.
   chain.head = 9n + REORG_DEPTH - 1n;
-  await assert.rejects(w.send({ to: payee.address, asset: ETH, units: 5n }), { paymentSettling: true });
+  await assert.rejects(w.send({ to: payee.address, asset: ETH, units: 5n }), {
+    paymentSettling: true, message: /Nothing was sent this time.*64 blocks.*about 13 minutes.*Check the earlier payment/,
+  });
   assert.equal(relay.sent.length, 2);
   chain.head++;
   const third = await w.send({ to: payee.address, asset: ETH, units: 5n });

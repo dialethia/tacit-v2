@@ -64,7 +64,7 @@
 // BLS verifier itself (the DEV previews). `onProgress` gets the garnish's progress.
 import { poolKeys, decodeAddress } from './keys.js';
 import { recoverEscrows } from './escrow-recovery.js';
-import { Scanner } from './scan.js';
+import { Scanner, REORG_DEPTH } from './scan.js';
 import { buildSpend, shapeOf, inputsFor } from './spend.js';
 import { readVerifier, readFastOff, maxTokens, txGasLimit, forkOf } from './dualmode.js';
 import { txCall, shieldCall, selector, SEL, VIEW, word, exitData as exitDataOf, decodeSwapShield, decodeV2Deposit } from './abi.js';
@@ -437,7 +437,11 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     const paid = paidMark({ asset, fn, exit, recipient, payee, exitData, show });
     const same = paid == null ? [] : tied.filter((g) => g.paid.includes(paid));
     if (same.some(g => g.observed)) {
-      throw Object.assign(new Error('An earlier payment to this recipient has an input spent in a recent block. Wait for the scan to settle and check the payment before trying again. Nothing was sent this time.'), { paymentSettling: true });
+      throw Object.assign(new Error(
+        'Nothing was sent this time. The wallet is still checking an earlier payment to this recipient. ' +
+        `This check takes at least ${REORG_DEPTH} blocks from the recorded spend (about ${Math.round(Number(REORG_DEPTH) * 12 / 60)} minutes on Ethereum). ` +
+        'Check the earlier payment before trying again.'
+      ), { paymentSettling: true });
     }
     // Do not substitute unrelated funds when no input of a prior payment is
     // visible. Keep other recipients usable while the scan catches up.

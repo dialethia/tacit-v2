@@ -96,11 +96,15 @@ await t('old and new snapshots wait for a settled spend before releasing retry p
   const scan = new Scanner(keys, { fromBlock: 3n });
   chain.head = 10n;
   await scan.sync(chain.rpc, POOL);
-  const saved = scan.snapshot();
+  // Check before another sync can reconstruct a missing height from the logs.
+  const saved = JSON.parse(JSON.stringify(scan.snapshot()));
+  assert.deepEqual(saved.notes.filter(n => n.spent).map(n => n.spentAt), ['9']);
+  assert.ok(saved.notes.filter(n => !n.spent).every(n => !('spentAt' in n)));
   const legacy = structuredClone(saved);
   for (const n of legacy.notes) delete n.spentAt;
   for (const snap of [saved, legacy]) {
     const restored = Scanner.restore(keys, snap, { fromBlock: 3n });
+    assert.equal(restored.byNf.get(tx.nf[0]).spentAt, snap === saved ? 9n : 10n);
     assert.equal(restored.settledSpend(tx.nf[0]), false);
     chain.head = 9n + REORG_DEPTH - 1n;
     await restored.sync(chain.rpc, POOL);

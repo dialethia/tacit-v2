@@ -542,19 +542,36 @@ s_pay() {
   keep TXID "$txid"; keep PAID_AT "$(date -u +%s)"
   echo "payment $txid to $lockaddr"
 }
-p_minted() { [ "$(w "$GATE" "nftOf(bytes32)(uint256)" "$(val OKEY)")" != 0 ]; }
+# Zero means "not issued". A failed read must never look like an issuance.
+issued_id() {
+  local key id
+  key=$(val OKEY) || return 1
+  id=$(c "$GATE" "nftOf(bytes32)(uint256)" "$key") || return 1
+  id=${id%% *} # cast annotates large integers
+  [[ "$id" =~ ^(0|[1-9][0-9]*)$ ]] || return 1
+  echo "$id"
+}
 p_shown() { have PAYID && same "$(c "$GATE" "pendingOf(bytes32)(address,uint48,uint64,uint64,uint32,uint64,bytes32,bytes32,bytes32,bytes32)" "$(val PAYID)" | sed -n 7p)" "$(val OKEY)"; }
 # the payment's id as the gate makes it: keccak256(abi.encode(txid in Bitcoin's internal byte order, vout))
-pay_id() { cast keccak "$(cast abi-encode 'f(bytes32,uint256)' "0x$(printf '%s' "$1" | fold -w2 | tac | tr -d '\n')" "$2")"; }
+pay_id() {
+  local internal encoded
+  [[ "$1" =~ ^[0-9a-f]{64}$ && "$2" =~ ^[0-9]+$ ]] || return 1
+  internal=$(printf '%s' "$1" | fold -w2 | tac | tr -d '\n')
+  [[ "$internal" =~ ^[0-9a-f]{64}$ ]] || return 1
+  encoded=$(cast abi-encode 'f(bytes32,uint256)' "0x$internal" "$2") || return 1
+  [[ "$encoded" =~ ^0x[0-9a-f]{128}$ ]] || return 1
+  cast keccak "$encoded"
+}
 s_show() {
-  local i out vout
+  local i out vout id
   for ((i = 0; i < 480; i++)); do
-    p_minted && { echo "issued already"; return 0; }
+    id=$(issued_id) || return 1
+    if [ "$id" != 0 ]; then echo "issued already"; return 0; fi
     p_shown && return 0
     out=$(as deployer "$OPS/show.sh" "$(val OKEY)" "$(val TXID)" 2>&1)
     vout=$(sed -n 's/^payment in block [0-9]*, place [0-9]*, output \([0-9]*\),.*/\1/p' <<<"$out")
     if [ -n "$vout" ]; then
-      keep PAYID "$(pay_id "$(val TXID)" "$vout")"
+      save_payment "$(val TXID)" "$vout" || return 1
       echo "$out" | cut -c1-300
       for _ in 1 2 3 4 5 6; do p_shown && { say "shown: payment id $(val PAYID)"; return 0; }; sleep 10; done
     fi
@@ -563,10 +580,55 @@ s_show() {
   done
   echo "the payment could not be shown in eight hours"; return 1
 }
+save_payment() {
+  local payment
+  payment=$(pay_id "$1" "$2") || return 1
+  [[ "$payment" =~ ^0x[0-9a-f]{64}$ ]] || return 1
+  if have PAYID; then
+    [ "$(val PAYID)" = "$payment" ] || { echo "saved PAYID disagrees with the payment" >&2; return 1; }
+  else
+    keep PAYID "$payment" || return 1
+  fi
+}
+
+# Anyone can finalize while the driver is down. The lock keeps its record
+# even after burn. Read its eight static ABI words without cast's annotations.
+reconcile_issue() {
+  local id=$1 raw txid seed key vout expected
+  [ "$id" != 0 ] || return 1
+  if have NFT && [ "$(val NFT)" != "$id" ]; then echo "saved NFT disagrees with the gate" >&2; return 1; fi
+  txid=$(val TXID) && seed=$(val SEED) && key=$(val OKEY) || return 1
+  raw=$(c "$NFTC" "record(uint256)" "$id") || return 1
+  vout=$(python3 -I -c '
+import re, sys
+raw, txid, seed, key, sats, cls = sys.argv[1:]
+if not re.fullmatch("0x[0-9a-fA-F]{512}", raw) or not re.fullmatch("[0-9a-f]{64}", txid):
+    sys.exit("invalid receipt or funding transaction")
+tx, out, amount, _, lock_seed, output, _, kind = re.findall(".{64}", raw[2:].lower())
+if (bytes.fromhex(tx)[::-1].hex() != txid or int(out, 16) >= 2**32
+        or not 0 < int(amount, 16) == int(sats) < 2**64 or int(kind, 16) != int(cls)
+        or "0x" + lock_seed != seed.lower() or "0x" + output != key.lower()
+        or not int(lock_seed, 16) or not int(output, 16)):
+    sys.exit("issued receipt does not match this run")
+print(int(out, 16))
+' "$raw" "$txid" "$seed" "$key" "$SATS" "$CLASS") || return 1
+  # The NFT id also binds the output index to this network.
+  expected=$(c "$NFTC" "idOf(bytes32,uint32)(uint256)" "${raw:0:66}" "$vout") || return 1
+  [ "${expected%% *}" = "$id" ] || { echo "receipt outpoint does not match NFT $id" >&2; return 1; }
+  save_payment "$txid" "$vout" || return 1
+  have NFT || keep NFT "$id"
+}
+
 s_finalize() {
-  local i out
+  local i out id
   for ((i = 0; i < 480; i++)); do
-    if p_minted; then keep NFT "$(w "$GATE" "nftOf(bytes32)(uint256)" "$(val OKEY)")"; say "issued: NFT $(val NFT), owner $(w "$NFTC" "ownerOf(uint256)(address)" "$(val NFT)")"; return 0; fi
+    id=$(issued_id) || return 1
+    if [ "$id" != 0 ]; then
+      reconcile_issue "$id" || return 1
+      say "issued: NFT $id, payment $(val PAYID)"
+      return 0
+    fi
+    have PAYID || return 1
     out=$(as deployer "$OPS/finalize.sh" "$(val PAYID)" 2>&1)
     [ $((i % 10)) = 0 ] && say "finalize: $(tail -n 3 <<<"$out" | tr '\n' ' ' | cut -c1-240)"
     sleep 45
@@ -771,6 +833,10 @@ step 10-list s_list
 step 11-reserve s_reserve
 step 12-pay s_pay
 step 13-show s_show
+if have 14-finalize.done; then
+  STEP=14-finalize
+  issued=$(issued_id) && reconcile_issue "$issued" || fail "cannot reconcile the issued NFT with the funding payment"
+fi
 step 14-finalize s_finalize
 feeder_down
 step 15-vault s_vault

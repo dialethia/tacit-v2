@@ -6,7 +6,7 @@
 //   - the deposit counter's name in localStorage says nothing of the wallet;
 //   - the txBTC exit reads the lock it redeems (its record and its statement): those two name the lock, which the redemption names on
 //     chain, so they go by the route or not at all (card.js namesOwn);
-//   - still so: with no keeper for the chain, chain reads go straight to the public node (the one pinned entry).
+//   - still so: with no keeper for the chain, chain reads go straight to the public node (the Sepolia preview).
 //   node tests/wallet-audit/route-config.test.mjs
 import assert from 'node:assert/strict';
 import { fakeChain, stubProve, stubRelay, RELAYER, ETH, w32, t, done } from './harness.mjs';
@@ -28,7 +28,7 @@ const { makeRelay } = await import('../../dapp/pool-v2/relay.js');
 const { makeRpc } = await import('../../dapp/pool-v2/scan.js');
 const { poolKeys } = await import('../../dapp/pool-v2/keys.js');
 const { createPoolV2Wallet, checkQuote } = await import('../../dapp/pool-v2/wallet.js');
-const { deploymentConfig, POOL_V2_DEPLOYMENTS } = await import('../../dapp/pool-v2/deployments.js');
+const { deploymentConfig, pinProblems, POOL_V2_CHAIN, POOL_V2_DEPLOYMENTS } = await import('../../dapp/pool-v2/deployments.js');
 const { poolV2Config, namesOwn } = await import('../../dapp/pool-v2/card.js');
 const { SEL, VIEW } = await import('../../dapp/pool-v2/abi.js');
 
@@ -79,8 +79,8 @@ await t('a relay API on another host is asked nothing: no quote, no spend, no st
   assert.equal(own.length, 1);
 });
 
-await t('privacy: with no keeper for the chain (the one pinned entry), every chain read goes straight to the public node, and says where the last visit stopped', async () => {
-  const cfg = deploymentConfig();
+await t('privacy: with no keeper for the chain (the Sepolia preview), every chain read goes straight to the public node, and says where the last visit stopped', async () => {
+  const cfg = deploymentConfig(11155111);
   assert.equal(cfg.keeper, null); assert.match(cfg.rpc, /^https:\/\/ethereum-sepolia-rpc\.publicnode\.com/);
   const chain = fakeChain(); chainForRpc = chain;
   chain.shield(5n, 1000n, keys.depositInner(0)); chain.head = 400n;
@@ -181,32 +181,101 @@ await t('txBTC exit: the reads that name the lock being redeemed go by the route
   assert.equal(relay.sent.length, 1);
 });
 
-await t('a config left in localStorage does not run the card on mainnet; where an override stands it is marked, and the card names its pool', async () => {
-  assert.deepEqual(Object.keys(POOL_V2_DEPLOYMENTS), ['11155111']);
-  assert.equal(deploymentConfig(1), null, 'no pinned mainnet entry');
-  const evil = { chainId: '1', pool: '0x' + '66'.repeat(20), deployBlock: '1', rpc: 'https://rpc.example', api: 'https://relay.example', wasm: 'https://files.example/w', zkey: 'https://files.example/z' };
-  mem.set('tacit-pool-v2-config', JSON.stringify(evil));
-  const cfg = poolV2Config();
-  assert.notEqual(cfg?.pool, evil.pool, 'ignored');
-  assert.deepEqual(cfg, deploymentConfig(), 'the card runs on the pinned preview instead');
-  assert.equal(cfg.custom, undefined);
-  // the same for any chain that is not a test network (an L2 with real funds)
-  for (const chainId of ['8453', '42161', '10', '137']) { mem.set('tacit-pool-v2-config', JSON.stringify({ ...evil, chainId })); assert.notEqual(poolV2Config()?.pool, evil.pool); }
-  // a test network, or a node on this machine, keeps the override: marked, so the card says whose pool it is
-  for (const over of [{ chainId: '11155111' }, { chainId: '31337' }, { chainId: '1', rpc: 'http://localhost:8545' }]) {
-    mem.set('tacit-pool-v2-config', JSON.stringify({ ...evil, ...over }));
-    const c = poolV2Config();
-    assert.equal(c.pool, evil.pool); assert.equal(c.custom, true);
+const configKey = 'tacit-pool-v2-config';
+const override = { chainId: '1', pool: '0x' + '66'.repeat(20), deployBlock: '1', rpc: 'https://rpc.example', api: 'https://relay.example', wasm: 'https://files.example/w', zkey: 'https://files.example/z' };
+function withOverride(source, config, deployments) {
+  const page = globalThis.__tacitPoolV2, stored = mem.get(configKey);
+  try {
+    delete globalThis.__tacitPoolV2;
+    mem.delete(configKey);
+    if (source === 'page') globalThis.__tacitPoolV2 = config;
+    else mem.set(configKey, JSON.stringify(config));
+    return poolV2Config(deployments);
+  } finally {
+    if (page === undefined) delete globalThis.__tacitPoolV2;
+    else globalThis.__tacitPoolV2 = page;
+    if (stored === undefined) mem.delete(configKey);
+    else mem.set(configKey, stored);
   }
-  mem.delete('tacit-pool-v2-config');
-  // set by the page itself (a test harness, a host app) it stands for any chain, marked the same
-  globalThis.__tacitPoolV2 = evil;
-  assert.equal(poolV2Config().pool, evil.pool); assert.equal(poolV2Config().custom, true);
-  delete globalThis.__tacitPoolV2;
+}
+
+await t('preview only: stored remote overrides for real funds are ignored, permitted overrides are marked and name their pool', async () => {
+  const preview = { 11155111: POOL_V2_DEPLOYMENTS[11155111] };
+  assert.equal(deploymentConfig(11155111, preview).verifier, 'dev');
+  assert.equal(deploymentConfig(1, preview), null);
+  // If the default has moved to mainnet, this preview-only registry has no default.
+  for (const chainId of ['1', '8453', '42161', '10', '137']) {
+    const cfg = withOverride('stored', { ...override, chainId }, preview);
+    assert.deepEqual(cfg, deploymentConfig(POOL_V2_CHAIN, preview));
+    assert.notEqual(cfg?.pool, override.pool);
+  }
+  for (const over of [{ chainId: '11155111' }, { chainId: '31337' }, { rpc: 'http://localhost:8545' }]) {
+    assert.deepEqual(withOverride('stored', { ...override, ...over }, preview), { ...override, ...over, custom: true });
+  }
+  assert.deepEqual(withOverride('page', override, preview), { ...override, custom: true });
   // the card's source shows the notice for a marked config
   const { readFileSync } = await import('node:fs');
   const card = readFileSync(new URL('../../dapp/pool-v2/card.js', import.meta.url), 'utf8');
   assert.match(card, /config\.custom \? `<p data-pv2="custom">[^`]*\$\{esc\(config\.pool\)\}/);
+});
+
+// Synthetic only. The adapter may arrive after the ETH pool and receive an id other than 5.
+const main = {
+  chainId: 1, deployBlock: 123456, contracts: { pool: '0x' + '77'.repeat(20) },
+  verifier: 'ceremony', layout: 'dual', relayers: ['0x' + '88'.repeat(20)],
+  keeper: 'https://keeper.invalid', rpc: 'https://rpc.invalid', api: 'https://api.invalid',
+  wasm: 'https://files.invalid/w', zkey: 'https://files.invalid/z', wasmSha256: 'ab'.repeat(32), zkeySha256: 'cd'.repeat(32),
+};
+const attached = { ...main, contracts: { ...main.contracts, adapter: '0x' + '99'.repeat(20) }, txbtcAsset: '7', txbtcStopAt: '123999' };
+
+function checkMainnet(deployments) {
+  const entry = deployments[1];
+  assert.equal(entry.verifier, 'ceremony');
+  assert.deepEqual(pinProblems(entry), []);
+  const cfg = deploymentConfig(1, deployments);
+  assert.equal(cfg.chainId, '1');
+  assert.equal(cfg.verifier, 'ceremony');
+  assert.equal(cfg.custom, undefined);
+  assert.equal(cfg.pool, entry.contracts.pool);
+  assert.match(cfg.deployBlock, /^[1-9]\d*$/);
+  assert.equal(cfg.deployBlock, String(entry.deployBlock));
+  assert.equal(cfg.memoRho, 'bound');
+  assert.equal(cfg.layout, 'dual');
+  for (const key of ['keeper', 'api', 'rpc', 'wasm', 'zkey']) {
+    assert.match(cfg[key], /^https:\/\//);
+    assert.equal(cfg[key], entry[key]);
+  }
+  for (const key of ['wasmSha256', 'zkeySha256', 'relayers']) assert.deepEqual(cfg[key], entry[key]);
+  assert.equal(cfg.txbtcAsset, entry.contracts.adapter ? entry.txbtcAsset : null);
+  assert.equal(cfg.txbtcStopAt, entry.txbtcStopAt ?? null);
+  for (const source of ['page', 'stored']) {
+    for (const rpc of [override.rpc, 'http://localhost:8545']) {
+      assert.deepEqual(withOverride(source, { ...override, rpc }, deployments), cfg);
+    }
+  }
+}
+
+await t('registered default resolves, and mainnet when present requires production pins and resists overrides', async () => {
+  assert.equal(deploymentConfig().chainId, String(POOL_V2_CHAIN));
+  assert.deepEqual(poolV2Config(), deploymentConfig());
+  if (Object.hasOwn(POOL_V2_DEPLOYMENTS, 1)) checkMainnet(POOL_V2_DEPLOYMENTS);
+  else {
+    assert.equal(deploymentConfig(1), null);
+    assert.deepEqual(withOverride('stored', override), deploymentConfig());
+  }
+});
+
+await t('mainnet before and after txBTC attachment keeps its own scan start, routing, artifacts and asset id', async () => {
+  for (const entry of [main, attached]) checkMainnet({ ...POOL_V2_DEPLOYMENTS, 1: entry });
+});
+
+await t('incomplete production pins and invalid attached asset ids cannot produce a deployment config', async () => {
+  for (const [key, value] of [['keeper', null], ['wasmSha256', 'ab'.repeat(31)], ['zkeySha256', 'zz'.repeat(32)],
+    ['relayers', []], ['memoRho', 'unbound'], ...[undefined, '0', '-1', '1.5'].map(id => ['txbtcAsset', id])]) {
+    const entry = { ...attached, [key]: value };
+    assert.deepEqual(pinProblems(entry), [key]);
+    assert.equal(deploymentConfig(1, { 1: entry }), null);
+  }
 });
 
 await t('the deposit counter\'s name in localStorage says nothing of the wallet, and the name it had before is read once and removed', async () => {

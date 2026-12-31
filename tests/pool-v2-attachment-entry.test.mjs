@@ -24,7 +24,7 @@ const word = n => BigInt(n).toString(16).padStart(64, '0');
 const calls = new Map();
 function add(to, sig, result, ...args) {
   const data = '0x' + bytesToHex(keccak_256(Buffer.from(sig))).slice(0, 8) + args.map(word).join('');
-  calls.set(to + data, { sig, result: '0x' + word(result) });
+  calls.set(to + data, { to, sig, result: '0x' + word(result) });
 }
 for (const [to, entries] of [
   [gate, { KIND: 2, LOCK_VERSION: 1, vault, lock, CLASS: 17 }],
@@ -38,13 +38,15 @@ add(pool, 'tokenOf(uint256)', token, asset);
 add(pool, 'unitOf(uint256)', 1, asset);
 
 function chain(change = () => undefined) {
+  let selected;
   return async (method, params) => {
     if (method === 'eth_chainId') return change(method) ?? '0x1';
     if (method === 'eth_getBlockByNumber') {
       assert.deepEqual(params, ['finalized', false]);
-      return change(method) ?? block;
+      selected = change(method) ?? block;
+      return selected;
     }
-    assert.deepEqual(params[1], { blockHash: block.hash, requireCanonical: true });
+    assert.deepEqual(params[1], { blockHash: selected.hash, requireCanonical: true });
     if (method === 'eth_getCode') return change(method, params[0]) ??
       (params[0] === token ? '0x363d3d373d3d3d363d73' + impl.slice(2) + '5af43d82803e903d91602b57fd5bf3' : '0x6001');
     assert.equal(method, 'eth_call');
@@ -65,8 +67,38 @@ test('first attachment, earlier registration and repeat readback preserve the or
   assert.deepEqual(await attachmentEntry(result.entry, creation, chain()), { ...result, unchanged: true });
 });
 
+test('repeat accepts checksummed addresses without rewriting them, but rejects conflicting values', async () => {
+  const { entry } = await attachmentEntry(base, creation, chain());
+  entry.contracts.adapter = '0xc49C825BD75dB3cDa5482a3288d20a2d88214f3f';
+  entry.taxisGate = '0x7FD879902e2948A64a63D27d80f1102765ccE1c0';
+  const before = structuredClone(entry);
+  const result = await attachmentEntry(entry, creation, chain());
+  assert.equal(result.unchanged, true);
+  assert.deepEqual(result.entry, before);
+  for (const delta of [{ contracts: { ...entry.contracts, adapter: gate } }, { taxisGate: lock },
+    { txbtcAsset: '5' }, { read: base.read }, { read: { tokenOf: { ...base.read.tokenOf, [asset]: lock } } }]) {
+    await assert.rejects(attachmentEntry({ ...entry, ...delta }, creation, chain()));
+  }
+});
+
+const names = new Map(Object.entries({ gate, lock, vault, token, impl, adapter, pool }).map(([name, addr]) => [addr, name]));
+for (const { to, sig } of calls.values()) {
+  test('reject incorrect ' + names.get(to) + '.' + sig, async () => {
+    let injected = false;
+    const rpc = chain((s, target) => {
+      if (s !== sig || target !== to) return;
+      injected = true;
+      return '0x' + word(0);
+    });
+    await assert.rejects(attachmentEntry(base, creation, rpc));
+    assert(injected);
+  });
+}
+
 for (const [label, sig, target, replacement] of [
   ['wrong chain', 'eth_chainId', null, '0x2'],
+  ['malformed block hash', 'eth_getBlockByNumber', null, { ...block, hash: '0x12' }],
+  ['noncanonical height', 'eth_getBlockByNumber', null, { ...block, number: '0x0400' }],
   ['early block', 'eth_getBlockByNumber', null, { ...block, number: '0x1' }],
   ['no wrapper', 'wrapper(uint256)', vault, '0x' + word(0)],
   ['unlisted', 'assetOfToken(address)', pool, '0x' + word(0)],
@@ -84,7 +116,8 @@ for (const [label, sig, target, replacement] of [
 });
 
 test('reject stale or partially edited entries and unpinned builds', async () => {
-  for (const delta of [{ txbtcAsset: '5' }, { taxisGate: gate }, { contracts: { pool: lock, adapter: null } },
+  for (const delta of [{ saltTag: 'v2' }, { deployer: lock }, { read: { tokenOf: { [ASSET.ETH]: token } } },
+    { txbtcAsset: '5' }, { taxisGate: gate }, { contracts: { pool: lock, adapter: null } },
     { deployBlock: 0 }, { verifier: 'dev' }, { chainId: 11155111 }, { read: { tokenOf: { ...base.read.tokenOf, [asset]: lock } } }]) {
     await assert.rejects(attachmentEntry({ ...base, ...delta }, creation, chain()));
   }
@@ -95,27 +128,34 @@ test('CLI emits a candidate only after the last check succeeds', async t => {
   const { createServer } = await import('node:http');
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
-  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { mkdtempSync, writeFileSync, rmSync, symlinkSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const dir = mkdtempSync(tmpdir() + '/attachment-entry-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = dir + '/base.json';
   writeFileSync(file, JSON.stringify(base));
-  let rpc = chain();
+  const linked = dir + '/linked.mjs';
+  symlinkSync(new URL('../tools/pool-v2/attachment-entry.mjs', import.meta.url), linked);
+  let rpc = chain(), response = {};
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const part of req) body += part;
     const { id, method, params } = JSON.parse(body);
     const result = await rpc(method, params);
-    res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    res.end(JSON.stringify({ jsonrpc: '2.0', id, result, ...response }));
   });
   await new Promise((ok, fail) => server.once('error', fail).listen(0, '127.0.0.1', ok));
   t.after(() => server.close());
-  const run = () => promisify(execFile)(process.execPath, ['tools/pool-v2/attachment-entry.mjs', file,
+  const run = (script = 'tools/pool-v2/attachment-entry.mjs') => promisify(execFile)(process.execPath, [script, file,
     'http://127.0.0.1:' + server.address().port, artifact]);
   const { stdout, stderr } = await run();
   assert.equal(JSON.parse(stdout).txbtcAsset, asset);
   assert.deepEqual(JSON.parse(stderr).block, block);
+  assert.deepEqual(await run(linked), { stdout, stderr });
+  for (response of [{ id: -1 }, { jsonrpc: '1.0' }, { error: { code: -1, message: 'unavailable' } }, { result: null }]) {
+    await assert.rejects(run(linked), err => err.code === 1 && err.stdout === '' && err.stderr.includes('eth_chainId'));
+  }
+  response = {};
   rpc = chain(sig => sig === 'commits()' ? '0x' + word(0) : undefined);
   await assert.rejects(run(), err => err.code === 1 && err.stdout === '' && err.stderr.includes('commits()'));
   assert.deepEqual(JSON.parse(readFileSync(file)), base);

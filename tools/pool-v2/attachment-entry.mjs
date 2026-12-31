@@ -1,6 +1,6 @@
 // Read-only companion to deployment-entry.mjs for the mainnet alpha. See attachment-entry.md.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { keccak_256, sha256, bytesToHex, hexToBytes } from '../../dapp/vendor/tacit-deps.min.js';
 import { ASSET, R } from '../../dapp/pool-v2/model.js';
@@ -98,19 +98,22 @@ export async function attachmentEntry(base, creation, rpc) {
 
   const prior = base.read.tokenOf[asset];
   const initial = base.contracts.adapter === null && base.taxisGate === null && base.txbtcAsset === null;
+  const sameAddress = (value, expected) =>
+    typeof value === 'string' && /^0x[0-9a-fA-F]{40}$/.test(value) && value.toLowerCase() === expected;
   if (!initial) {
-    assert.equal(base.contracts.adapter, adapter);
-    assert.equal(base.taxisGate, gate);
+    assert(sameAddress(base.contracts.adapter, adapter), 'conflicting adapter');
+    assert(sameAddress(base.taxisGate, gate), 'conflicting gate');
     assert.equal(base.txbtcAsset, String(asset));
-    assert.equal(prior, token);
+    assert(sameAddress(prior, token), 'conflicting token');
+    return { entry: base, block: { number: block.number, hash: block.hash }, adapter, token, unchanged: true };
   }
-  assert(prior === undefined || prior === token, 'conflicting token');
+  assert(prior === undefined || sameAddress(prior, token), 'conflicting token');
   const entry = { ...base, contracts: { ...base.contracts, adapter }, taxisGate: gate, txbtcAsset: String(asset),
     read: { ...base.read, tokenOf: { ...base.read.tokenOf, [asset]: token } } };
-  return { entry, block: { number: block.number, hash: block.hash }, adapter, token, unchanged: !initial };
+  return { entry, block: { number: block.number, hash: block.hash }, adapter, token, unchanged: false };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)) {
   const [file, endpoint, artifact] = process.argv.slice(2);
   assert(file && endpoint, 'usage: attachment-entry.mjs <initial-entry.json> <rpc> [TaxisV2Adapter.json]');
   const base = JSON.parse(readFileSync(file, 'utf8'));

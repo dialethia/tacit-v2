@@ -1,6 +1,7 @@
 // TaxisSeatGate inherits deposit, finalize and expire from TaxisWeGate.
 // All values are static ABI words. Keep uint256s out of JS Number and shell arithmetic.
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 function check(ok, message) {
@@ -89,17 +90,20 @@ export async function report(rpc, gateAddress, paymentId, outputKey) {
   check((to || !pending.some(Boolean)) && (issued[0] || !issued.some(Boolean)) &&
     !(to && issued[0]) && Boolean(shown) === Boolean(to || issued[0]), 'conflicting payment records');
   if (to) {
-    check(at && at <= now && since && since <= block && output && bitcoinBlock && txid &&
+    check(at && at <= now && since && output && bitcoinBlock && txid &&
       hash(hex(txid) + word(vout)) === id, 'invalid pending payment');
+    // Zero-delay test locks can show a block dated to the end of a quarantine.
+    if (since > block) check(chain !== 1n && await get(locks, 'DELAY()') === 0n, 'invalid future relay date');
     check(!key || key === output, 'payment belongs to another lock');
     key = output;
     lines.push('outpoint ' + outpoint(txid, vout) + ' shown at ' + at);
   }
   if (issued[0]) check(issued[1], 'invalid issued amount');
+  const absent = 'No current record. Never shown and expired cannot be distinguished. A newer showing may not be finalized yet.';
   if (!key) {
     if (issued[0]) return [...lines, 'issued to ' + address(issued[0]) + ' sats ' + issued[1] +
       ' reference ' + hex(issued[2]), 'Supply the output key to check the NFT record.'];
-    return [...lines, 'No current record. Never shown and expired cannot be distinguished.'];
+    return [...lines, absent];
   }
 
   const reservation = await read(gate, 'reservationOf(bytes32)', [key], [160,64,256]);
@@ -108,7 +112,7 @@ export async function report(rpc, gateAddress, paymentId, outputKey) {
   lines.push('output key ' + hex(key), 'reserved for ' + address(reservation[0]) +
     ' sats ' + reservation[1] + ' reference ' + hex(reservation[2]));
   if (!to && !issued[0]) {
-    lines.push('No current payment record. Never shown and expired cannot be distinguished.',
+    lines.push(absent,
       'Supplied lock is unlinked to this payment. Lock NFT id ' + nft + ' (0 if none).');
     return lines;
   }
@@ -155,7 +159,7 @@ export async function report(rpc, gateAddress, paymentId, outputKey) {
   return lines;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)) {
   try {
     check(process.argv.length === 3 || process.argv.length === 4, 'usage: payment-state.sh <payment id> [output key]');
     const lines = await report(reader(process.env.ETH_RPC_URL), process.env.GATE, ...process.argv.slice(2));

@@ -7,7 +7,7 @@ import { poolKeys } from '../../dapp/pool-v2/keys.js';
 import { createPoolV2Wallet } from '../../dapp/pool-v2/wallet.js';
 import { makeRelay } from '../../dapp/pool-v2/relay.js';
 import { VIEW, decodeTxCall } from '../../dapp/pool-v2/abi.js';
-import { SEL } from '../../dapp/pool-v2/dualmode.js';
+import { SEL, calldataTokens } from '../../dapp/pool-v2/dualmode.js';
 import { taxisStatementV2 } from '../../dapp/pool-v2/exits.js';
 import { checkSubmit, limitFor, quoteOf, RelayError } from '../../worker/src/pool-v2-relay.js';
 import { fakeChain, stubProve, RELAYER, ETH, w32, hexOf, t, done } from './harness.mjs';
@@ -75,6 +75,7 @@ async function setup({ mode = 'fast', asset = ID, quoteTerms = terms, submitTerm
         return Response.json(quoteOf(quoteTerms, body));
       }
       assert.ok(url.endsWith('/submit'));
+      seen.submission = body;
       seen.job = checkSubmit(submitTerms, body);
       return Response.json({ id: seen.job.id, state: 'queued' });
     } catch (err) {
@@ -135,10 +136,30 @@ for (const [name, bad, message] of [
   });
 }
 
-await t('changed price requires a new fee at submission', async () => {
-  const { seen, redeem } = await setup({ submitTerms: { ...terms, assets: { [ID]: { weiPerUnit: '10000000000' } } } });
-  await assert.rejects(redeem(), e => e.status === 402 && e.rejected && BigInt(e.needFee) > expectedFee('fast', 1));
+for (const mode of ['fast', 'alone']) await t(mode + ': exact fee required after repricing', async () => {
+  const perSat = 10_000_000_000n, needPriceWei = 2_265_625_000n;
+  const submitTerms = { ...terms, needPriceWei: String(needPriceWei), assets: { [ID]: { weiPerUnit: String(perSat) } } };
+  const { seen, redeem } = await setup({ mode, submitTerms });
+  await assert.rejects(redeem(), e => {
+    assert.equal(e.status, 402);
+    assert.equal(e.rejected, true);
+    // Submission uses actual calldata, one change note and 100% of the required gas price.
+    const { data } = seen.submission;
+    const limit = limitFor(submitTerms, 'adapter', 1, mode, { tokens: calldataTokens(data), bytes: (data.length - 2) / 2 });
+    const minimum = (BigInt(limit) * needPriceWei + perSat - 1n) / perSat;
+    assert(minimum > decodeTxCall(data).tx.fee);
+    assert.equal(e.needFee, String(minimum));
+    return true;
+  });
   assert.deepEqual(seen.requests, ['quote', 'submit']);
+  assert.equal(seen.job, undefined);
+});
+
+await t('a second relayer refuses a spend paying the quoted relayer', async () => {
+  const { seen, redeem } = await setup({ submitTerms: { ...terms, address: address('ab') } });
+  await assert.rejects(redeem(), e => e.status === 400 && e.rejected && /does not pay this relayer/.test(e.message));
+  assert.deepEqual(seen.requests, ['quote', 'submit']);
+  assert.equal(decodeTxCall(seen.submission.data).tx.relayer.toLowerCase(), RELAYER.toLowerCase());
   assert.equal(seen.job, undefined);
 });
 

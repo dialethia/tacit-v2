@@ -11,7 +11,9 @@ path. Keep the ID as a decimal string across JSON boundaries. A JavaScript
 Number can lose digits.
 
 Check that the wallet entry's `txbtcAsset` and the sender's fee terms name the
-same ID on the same chain. The sender needs the adapter address in
+same ID on the same chain. The hosted sender reads both settings in
+[Classic’s hosted watchtower](https://github.com/z0r0z/tacit/blob/3cc798e8a90f334ba1bc49375947f18f77a810f4/fulfiller/hosted-watchtower.mjs#L141-L157).
+The sender needs the adapter address in
 `POOL_V2_RELAY_CONTRACTS.adapter` and, for feed pricing, the exact ID as a key
 in `POOL_V2_RELAY_RATES`. The sender publishes the price in wei per satoshi
 while the rate is available. A listed adapter alone does not enable quotes.

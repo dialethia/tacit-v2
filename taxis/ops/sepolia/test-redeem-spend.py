@@ -301,6 +301,8 @@ class Spend(unittest.TestCase):
         (self.root / "race").touch()
         (self.root / "pending").write_text("0x" + "0"*640)
         self.run_driver(True)
+        # The second issuance read must catch the race within this attempt.
+        self.assertNotIn("step 14-finalize (try", (self.root / "logs/driver.log").read_text())
         self.assertEqual(self.actions.read_text(), "")
         self.assertEqual((self.state / "NFT").read_text().strip(), "101")
 

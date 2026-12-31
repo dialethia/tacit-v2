@@ -295,11 +295,14 @@ against the original funding outpoint, amount and lock. An unreadable record sto
 Before step 13 completes, an empty record still permits the normal showing of the original payment.
 
 After `13-show.done`, step 14 checks again before each finalization attempt. If the record disappears,
-it checks for issuance again, then stops after the usual short retries if neither record is visible.
+it checks for issuance again. If neither record is visible, the step retries only when the attempt
+lasted less than ten minutes and fewer than three attempts have run. Otherwise it writes `FAILED`.
 Check node sync and the gate's `Shown`, `Expired` and `Deposited` events. If the relay's canonical date
-changed, even if the block returned, the driver stops with `Interrupted`. Check the original outpoint
-and current gate state before clearing `FAILED`. The driver does not expire or re-show a completed
-step automatically. If the same payment was shown again, it reads the new record on restart.
+changed, even if the block returned, the driver stops immediately with `Interrupted`. The pending
+record and relay date are separate reads. A lagging node or a new showing between reads can also
+cause a mismatch. Check the original outpoint and current gate state before clearing `FAILED`.
+The driver does not expire or re-show a completed step automatically. If the same payment was
+shown again, it reads the new record on restart.
 Keep the original funding transaction and markers. Do not pay again.
 
 While pending, a read-only simulation must succeed before the driver invokes `finalize.sh`. A wait,

@@ -264,7 +264,17 @@ export function mountPoolV2Card(el, host = {}) {
         return;
       }
       status(done);
-    } catch (e) { status((e?.message || String(e)) + (e?.ownAccount ? OWN_HINT : ''), true); } finally {
+    } catch (e) {
+      status((e?.message || String(e)) + (e?.ownAccount ? OWN_HINT : ''), true);
+      if (e?.missingPaymentInputs === true) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.pv2 = 'recover-payment';
+        button.textContent = 'Look further for deposits';
+        button.addEventListener('click', recoverPayment);
+        $('status').append(' ', button);
+      }
+    } finally {
       busy = false; card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
     }
   };
@@ -280,9 +290,15 @@ export function mountPoolV2Card(el, host = {}) {
 
   $('copy').addEventListener('click', () => { navigator.clipboard?.writeText(w.address).then(() => status('Address copied'), () => status('Select the address and copy it', true)); });
   $('refresh').addEventListener('click', run('Reading pool v2…', async () => ''));
+  // A change in balance cannot tell us whether the earlier payment landed.
+  const scanFurther = () => w.rescan({ gap: WIDE_GAP });
+  const recoverPayment = run('Looking further for deposits…', async () => {
+    await scanFurther();
+    return 'Wider scan complete. Nothing was sent. Check the earlier payment before trying again.';
+  });
   $('further').addEventListener('click', run('Reading pool v2 from its first block…', async () => {
     const had = w.balance(ETH);
-    await w.rescan({ gap: WIDE_GAP });
+    await scanFurther();
     const more = w.balance(ETH) - had;
     return more > 0n ? `Found ${formatUnits(more)} ETH more` : 'Nothing more found';
   }));

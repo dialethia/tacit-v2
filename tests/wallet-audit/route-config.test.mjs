@@ -226,7 +226,7 @@ const main = {
   keeper: 'https://keeper.invalid', rpc: 'https://rpc.invalid', api: 'https://api.invalid',
   wasm: 'https://files.invalid/w', zkey: 'https://files.invalid/z', wasmSha256: 'ab'.repeat(32), zkeySha256: 'cd'.repeat(32),
 };
-const attached = { ...main, contracts: { ...main.contracts, adapter: '0x' + '99'.repeat(20) }, txbtcAsset: '7', txbtcStopAt: '123999' };
+const attached = { ...main, logStep: 5000, contracts: { ...main.contracts, adapter: '0x' + '99'.repeat(20) }, txbtcAsset: '7', txbtcStopAt: '123999' };
 
 function checkMainnet(deployments) {
   const entry = deployments[1];
@@ -237,8 +237,16 @@ function checkMainnet(deployments) {
   assert.equal(cfg.verifier, 'ceremony');
   assert.equal(cfg.custom, undefined);
   assert.equal(cfg.pool, entry.contracts.pool);
+  const address = /^0x[0-9a-fA-F]{40}$/;
+  assert.match(cfg.pool, address, 'mainnet pool address');
+  for (const relayer of cfg.relayers) assert.match(relayer, address, 'mainnet relayer address');
   assert.match(cfg.deployBlock, /^[1-9]\d*$/);
   assert.equal(cfg.deployBlock, String(entry.deployBlock));
+  if (entry.logStep === undefined) assert.equal(cfg.logStep, undefined);
+  else {
+    assert.match(cfg.logStep, /^[1-9]\d*$/);
+    assert.equal(cfg.logStep, String(entry.logStep));
+  }
   assert.equal(cfg.memoRho, 'bound');
   assert.equal(cfg.layout, 'dual');
   for (const key of ['keeper', 'api', 'rpc', 'wasm', 'zkey']) {

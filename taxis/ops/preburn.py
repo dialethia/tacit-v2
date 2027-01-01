@@ -74,7 +74,7 @@ def snapshot(files):
     return stamps
 
 
-def verify(token, root):
+def verify(token, root, *, archive=False):
     require(0 <= token < 2**256, "invalid token id")
     require(run("cast", "chain-id") == "1", "expected Ethereum mainnet")
     height, digest = block("finalized")
@@ -118,6 +118,10 @@ def verify(token, root):
         point = bytes([int(prefix)]) + bytes.fromhex(word(x)[2:])
         jobs.append((word(makers[i], 20), word(commitments[i]), note, point, checked, proof, lock))
     require(len({job[3][1:] for job in jobs}) == n, "duplicate share")
+    if archive:
+        import maker_archive
+        original = maker_archive.inventory(root, n, manifest=False)
+        slots = []
     before = snapshot(files)
     require(hashlib.sha256(VK.read_bytes()).hexdigest() == VK_HASH, "unexpected sealed key")
     # TaxisSeatGate.shareChecked commits to checked || SHA256(proof).
@@ -128,6 +132,14 @@ def verify(token, root):
         packed = metadata + hashlib.sha256(proof.read_bytes()).digest()
         require(run("cast", "keccak", "0x" + packed.hex()) == note,
                 f"slot {i} checked.bin or proof.bin does not match the on-chain note")
+        if archive:
+            # Checked::to_bytes stores SHA256(share.lock) after point and signature.
+            # Only export after the production checker verifies the complete file.
+            slots.append(dict(maker=jobs[i][0], commitment=jobs[i][1], note=note,
+                              point="0x" + point.hex(), sha256={
+                                  "checked.bin": hashlib.sha256(metadata).hexdigest(),
+                                  "proof.bin": packed[-32:].hex(),
+                                  "share.lock": metadata[97:129].hex()}))
     for i, (maker, commitment, note, _, checked, proof, lock) in enumerate(jobs):
         print(f"Checking slot {i} maker {maker} in {checked.parent}", flush=True)
         answer = run(TOOL, "check-share", "--vk-bin", VK, "--check-vkey", vkey,
@@ -136,6 +148,11 @@ def verify(token, root):
         require(answer.split() == [seed, str(i), note], f"slot {i} checker result mismatch")
     require(block(height) == (height, digest), "checkpoint changed")
     require(snapshot(files) == before, "files changed during verification")
+    if archive:
+        doc = dict(format=maker_archive.FORMAT, chain=1, gate=GATE.lower(), block=height,
+                   block_hash=digest, nft=str(token), seed=seed, output_key=word(key), slots=slots)
+        pin = maker_archive.write_manifest(root, doc, original)
+        print(f"Keep separately. Manifest SHA-256 {pin}")
     print(f"Maker files verified for all {n} slots at block {height}. "
           "No conclusion about burn eligibility, key deletion, opening or payout.")
 
@@ -144,10 +161,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("token", type=int, help="decimal lock NFT id")
     parser.add_argument("directory", type=Path, help="local directories 0/, 1/, ...")
+    parser.add_argument("--archive", action="store_true",
+                        help="write manifest.json in a clean maker directory after all checks pass")
     args = parser.parse_args()
     try:
         require(os.getenv("ETH_RPC_URL"), "set ETH_RPC_URL")
-        verify(args.token, args.directory.absolute())
+        verify(args.token, args.directory.absolute(), archive=args.archive)
     except (ValueError, TypeError, KeyError, OSError, IndexError, OverflowError) as error:
         sys.exit(f"Maker files NOT verified: {error}")
 

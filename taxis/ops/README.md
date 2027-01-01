@@ -313,6 +313,8 @@ The existing burn command does not enforce this check.
 
 Offline harness: `python3 -B test_preburn.py` (mock chain and checker, real ABI round trip if cast is installed).
 
+For portable backups and offline integrity checks, see [Maker archive v1](MAKER-ARCHIVE.md).
+
 ### Redemption steps
 
 | Step | Command | Needs | Prints |

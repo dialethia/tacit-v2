@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import stat
 import sys
+import tempfile
 
 FORMAT = "taxis-mainnet-maker-files-v1"
 GATE = "0x7fd879902e2948a64a63d27d80f1102765cce1c0"
@@ -65,22 +66,50 @@ def stamp(path, directory=False):
     return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
 
 
+def check_entries(folder, expected, label):
+    actual = set(os.listdir(folder))
+    if actual != expected:
+        problems = []
+        for kind, names in (("missing", expected - actual), ("unexpected", actual - expected)):
+            if names:
+                problems.append(kind + " " + ", ".join(ascii(n) for n in sorted(names)[:5]))
+        if NAME in actual - expected and label == "archive":
+            problems.append("preserve pinned archives. After an interrupted export, move the "
+                            "unconfirmed manifest outside the archive and rerun the full check")
+        raise ValueError(label + ": " + ". ".join(problems))
+
+
 def inventory(root, count, *, manifest):
     result = {root: stamp(root, True)}
     expected = {str(i) for i in range(count)}
     if manifest:
         expected.add(NAME)
         result[root/NAME] = stamp(root/NAME)
-    require(set(os.listdir(root)) == expected, "missing or extra archive entries")
+    check_entries(root, expected, "archive")
     for i in range(count):
         folder = root/str(i)
         result[folder] = stamp(folder, True)
-        require(set(os.listdir(folder)) == SIZES.keys(), f"slot {i} missing or extra files")
+        check_entries(folder, set(SIZES), f"slot {i}")
         for name, size in SIZES.items():
             path = folder/name
             result[path] = stamp(path)
             require(result[path][2] == size, f"slot {i} wrong {name} size")
     return result
+
+
+def prepare_export(root, count):
+    require(2 <= count <= 6, "unsupported maker count")
+    inventory(root, count, manifest=False)
+    # Test actual create/write/flush/cleanup permissions before expensive checks.
+    # A later write can still fail. Take the directory snapshot after the probe.
+    try:
+        with tempfile.NamedTemporaryFile(dir=root, prefix=".archive-probe-") as probe:
+            probe.write(bytes(MAX_MANIFEST))
+            probe.flush()
+            os.fsync(probe.fileno())
+    except OSError as error:
+        raise OSError(f"archive write probe failed before full checks: {error}") from error
+    return inventory(root, count, manifest=False)
 
 
 def write_manifest(root, doc, original):
@@ -89,8 +118,17 @@ def write_manifest(root, doc, original):
     data = encode(doc)
     require(len(data) <= MAX_MANIFEST, "oversized manifest")
     # Exclusive creation. An interrupted write has no issued pin.
-    with (root/NAME).open("xb") as out:
-        out.write(data)
+    try:
+        with (root/NAME).open("xb") as out:
+            if out.write(data) != len(data):
+                raise OSError("short manifest write")
+            out.flush()
+            os.fsync(out.fileno())
+    except FileExistsError:
+        raise ValueError("manifest.json appeared during export. Existing file preserved") from None
+    except OSError as error:
+        raise OSError(f"manifest.json write failed. No pin issued. See interrupted export "
+                      f"recovery in MAKER-ARCHIVE.md. {error}") from error
     return hashlib.sha256(data).hexdigest()
 
 

@@ -27,8 +27,24 @@ Allow about 63 GB for two makers or 94.5 GB for three per copy.
 **Save the fingerprint separately** with the intended receipt and checkpoint.
 Keep it in a trusted record independent of the backup. A fingerprint supplied
 by the same untrusted source as the files proves nothing about their origin.
-If interrupted, only accept a successful run with its recorded fingerprint.
-Use a fresh directory for a new export. Never overwrite a known good copy.
+Before the expensive checks, export creates, flushes and removes a temporary
+16 KiB write probe. Free space and permissions can still change later.
+The offline verifier never creates this probe.
+
+### Interrupted export recovery
+
+Only accept a completed export with a separately recorded fingerprint.
+If the write failed or the fingerprint was never recorded, even a complete-looking
+manifest.json is unconfirmed. Preserve any known good archive. Once you have
+identified the unconfirmed manifest, move just that file outside the directory
+and rerun the full export in place. No need to copy or download the locks again.
+If a crash left a .archive-probe-* file, inspect it and move it aside too.
+Never generate a replacement pin by hashing an unconfirmed manifest.
+
+On macOS, Finder may add .DS_Store or AppleDouble files such as ._share.lock.
+The checker lists up to five unexpected names per error and refuses extra files.
+Inspect them and move unrelated metadata outside the archive before retrying.
+Avoid opening the directory in Finder during verification.
 
 ## Restore and verify offline
 

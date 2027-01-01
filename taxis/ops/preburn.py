@@ -120,7 +120,7 @@ def verify(token, root, *, archive=False):
     require(len({job[3][1:] for job in jobs}) == n, "duplicate share")
     if archive:
         import maker_archive
-        original = maker_archive.inventory(root, n, manifest=False)
+        original = maker_archive.prepare_export(root, n)
         slots = []
     before = snapshot(files)
     require(hashlib.sha256(VK.read_bytes()).hexdigest() == VK_HASH, "unexpected sealed key")

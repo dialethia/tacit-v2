@@ -288,6 +288,29 @@ the one you take (`lock-state.sh`, and its payment on Bitcoin).
 Whoever owns a lock's NFT can burn it and take the coin on Bitcoin. If the NFT is in the vault, take it out first
 (`vault-withdraw.sh <nft id>`). The burn cannot be undone.
 
+### Check the maker files before burning (mainnet)
+
+Use a trusted Ethereum mainnet node (`ETH_RPC_URL`), Foundry `cast`, Python 3 and a trusted release build
+at `taxis/target/release/taxis`. From this directory run `python3 -B preburn.py NFT_ID DIRECTORY` with a
+decimal lock NFT id. The checker reads the finalized NFT record and reports its seed and maker count.
+With an empty directory it stops with a list of missing files. Obtain the files in step 5 **before step 1**,
+using one numbered directory per slot starting at zero, e.g. `DIRECTORY/0/{checked.bin,proof.bin,share.lock}`.
+Treat maker URLs as untrusted. The checker never follows them. Keep the directory private and unchanged.
+Allow about 31.5 GB per maker and see the checker machine requirements above.
+
+Run the same command again. It checks each gate point and runs the production `taxis check-share` sequentially,
+requiring the exact seed, slot and nonzero on-chain note for each. Any failure or interruption leaves the set
+unverified. Keep the verified copies for steps 6 and 7 instead of fetching them again. Recheck after any change.
+The script checks file metadata for changes during the run, assuming a trusted local filesystem and RPC.
+It uses the deployment in `DEPLOYMENTS.md` and reports a historical block, even if ownership changes later.
+It never signs, writes a secret, or authorizes a burn. Success only covers maker files. It cannot establish
+key deletion, current ownership or maturity, node history availability, future proof generation, opening or payout.
+The existing burn command does not enforce this check.
+
+Offline harness: `python3 -B test_preburn.py` (mock chain and checker, real ABI round trip if cast is installed).
+
+### Redemption steps
+
 | Step | Command | Needs | Prints |
 |---|---|---|---|
 | 1. Burn, naming a key | `redeem-commit.sh <nft id> <secret file> [send]` | `KEY_FILE` of the NFT's owner | the key; with `send`, the transaction, then the key as the gate holds it |

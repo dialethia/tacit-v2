@@ -301,8 +301,9 @@ at the chain tip but refuse that older block. Try another endpoint in that case.
 
 Exit zero means the account and empty redemption slot checked against that finalized state root. Confirm
 the gate, seed and checkpoint yourself. The check does not authenticate the getter replies, establish
-ownership, check maker files or guarantee later availability. A recorded key stops the check with a
-recovery message. It does not establish Bitcoin settlement. After a burn, still save the inputs in step 3.
+ownership, check maker files or guarantee later availability. Exit 1 means the check failed.
+Exit 2 means a redemption key was verified at that block. Follow the recovery steps for the existing burn.
+A recorded key does not establish Bitcoin settlement. After a burn, still save the inputs in step 3.
 
 | Step | Command | Needs | Prints |
 |---|---|---|---|

@@ -434,3 +434,46 @@ async fn preflight_never_falls_back_to_latest() {
     assert!(e.to_string().contains("maximum proof window"));
     assert_eq!(blocks_asked(&n), vec!["0x2a"; 4]);
 }
+
+#[tokio::test]
+async fn preflight_checks_returned_address_and_slot_even_when_the_nodes_match() {
+    for (field, expected) in [("address", "wrong gate"), ("key", "wrong slot")] {
+        let mut f = kind2();
+        let proof = &mut f.json["proof"];
+        if field == "address" {
+            proof["address"] = json!(Address::ZERO.to_string());
+        } else {
+            proof["storageProof"][0]["key"] = json!("0x0");
+        }
+        let n = kind2_node(&f);
+        let err = check(&n.url, BLOCK, f.root, f.pool, f.seed).await.unwrap_err();
+        assert_eq!(err.to_string(), expected);
+    }
+}
+
+#[tokio::test]
+async fn preflight_refuses_a_proven_account_without_code_despite_getter_replies() {
+    use alloy_trie::{proof::ProofRetainer, HashBuilder, Nibbles, TrieAccount};
+
+    let mut f = kind2();
+    let p = &mut f.json["proof"];
+    // Keep the fixture's real storage proof but authenticate a no-code account
+    // in a single-leaf state trie, so an account proof mismatch cannot mask this guard.
+    let account = TrieAccount {
+        storage_root: B256::from_str(p["storageHash"].as_str().unwrap()).unwrap(),
+        code_hash: keccak256([]),
+        ..Default::default()
+    };
+    let path = Nibbles::unpack(keccak256(f.pool));
+    let mut trie = HashBuilder::default().with_proof_retainer(ProofRetainer::from_iter([path]));
+    trie.add_leaf(path, &alloy_rlp::encode(account));
+    f.root = trie.root();
+    let nodes = trie.take_proof_nodes().into_nodes_sorted();
+    p["accountProof"] = json!([format!("{:#x}", nodes[0].1)]);
+    p["nonce"] = json!("0x0");
+    p["balance"] = json!("0x0");
+    p["codeHash"] = json!(account.code_hash.to_string());
+    let n = kind2_node(&f);
+    let err = check(&n.url, BLOCK, f.root, f.pool, f.seed).await.unwrap_err();
+    assert_eq!(err.to_string(), "gate has no code");
+}

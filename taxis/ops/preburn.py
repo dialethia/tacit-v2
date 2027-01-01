@@ -32,7 +32,15 @@ def word(value, size=32):
 
 def run(*args):
     # Keep RPC diagnostics (which can contain a provider URL) out of reports.
-    result = subprocess.run(args, capture_output=True, text=True)
+    result = subprocess.run(args, capture_output=True, text=True, errors="replace")
+    if result.returncode and args[:2] == (TOOL, "check-share"):
+        code = result.returncode
+        reason = f"signal {-code}" if code < 0 else f"exit {code}"
+        detail = result.stderr.strip()
+        url = os.getenv("ETH_RPC_URL")
+        if url:
+            detail = detail.replace(url, "[RPC URL]")
+        raise ValueError(f"check-share failed ({reason})" + (f": {detail[-1024:]!r}" if detail else ""))
     require(result.returncode == 0, f"{args[1]} failed")
     return result.stdout.strip()
 
@@ -112,8 +120,14 @@ def verify(token, root):
     require(len({job[3][1:] for job in jobs}) == n, "duplicate share")
     before = snapshot(files)
     require(hashlib.sha256(VK.read_bytes()).hexdigest() == VK_HASH, "unexpected sealed key")
-    for i, (_, _, _, point, checked, _, _) in enumerate(jobs):
-        require(checked.read_bytes()[:33] == point, f"slot {i} gate point mismatch")
+    # TaxisSeatGate.shareChecked commits to checked || SHA256(proof).
+    # Reject wrong small files across *all* slots before reading any large lock.
+    for i, (_, _, note, point, checked, proof, _) in enumerate(jobs):
+        metadata = checked.read_bytes()
+        require(metadata[:33] == point, f"slot {i} gate point mismatch")
+        packed = metadata + hashlib.sha256(proof.read_bytes()).digest()
+        require(run("cast", "keccak", "0x" + packed.hex()) == note,
+                f"slot {i} checked.bin or proof.bin does not match the on-chain note")
     for i, (maker, commitment, note, _, checked, proof, lock) in enumerate(jobs):
         print(f"Checking slot {i} maker {maker} in {checked.parent}", flush=True)
         answer = run(TOOL, "check-share", "--vk-bin", VK, "--check-vkey", vkey,

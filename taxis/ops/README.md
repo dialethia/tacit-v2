@@ -131,6 +131,9 @@ For each lock it is drawn for (watch the draw's `Drawn` events, or run `lock-sta
 
 The address (`uri`) is this folder's convention, not the contract's: the contract stores any string. Here it is a
 base address, and the three files are found at `<uri>/share.lock`, `<uri>/checked.bin` and `<uri>/proof.bin`.
+A host that cannot serve a file of that size can hold it in pieces: put a list at `<uri>/parts.txt`, a line a piece,
+`<file> <place, from 0> <bytes> <sha256> <web address>`, for all three files. `checker-fetch.sh` reads the list first,
+fetches the pieces, compares each with the list and joins them; `checker-check.sh` then checks the files as always.
 
 ### What a maker's machine needs
 
@@ -334,6 +337,7 @@ rehearsal of 27 Dec ended before them, when its lock missed the share deadline (
 ## Not here
 
 - Watching for events. The scripts read the state when they are run; nothing here waits for a draw or a listing.
-- Hosting the files. Each maker needs a web host that serves a file of about 30 GiB for as long as the lock lives.
+- Hosting the files. Each maker needs a web host that serves a file of about 30 GiB, or its pieces and a `parts.txt`,
+  for as long as the lock lives.
 - `drop`, `settle`, `claim`, `reclaim`, `expire`, `expose`, `disarm`: one `cast send` each, as the contracts' comments
   describe them.

@@ -359,7 +359,31 @@ fn main() -> Result<()> {
     if std::env::var("RUST_MIN_STACK").ok().and_then(|v| v.parse::<usize>().ok()).map_or(true, |v| v < THREAD_STACK) {
         std::env::set_var("RUST_MIN_STACK", THREAD_STACK.to_string());
     }
-    let mode = std::env::args().nth(1).context("mode: vkey | inputs | execute | core | compressed | groth16")?;
+    let mode = std::env::args().nth(1).context("mode: preflight | vkey | inputs | execute | core | compressed | groth16")?;
+    if mode == "preflight" {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        let mut seen = std::collections::HashSet::new();
+        for pair in args.chunks(2) {
+            ensure!(pair.len() == 2 && !pair[1].starts_with("--")
+                && matches!(pair[0].as_str(), "--pool" | "--seed" | "--execution-rpc" | "--consensus-rpc" | "--fork-witness")
+                && seen.insert(&pair[0]), "invalid or duplicate preflight option");
+        }
+        let pool = Address::from_str(&need("pool")?)?;
+        let seed = B256::from_str(&need("seed")?)?;
+        let (consensus, execution) = (need("consensus-rpc")?, need("execution-rpc")?);
+        return tokio::runtime::Runtime::new()?.block_on(async {
+            let (_, block, root) = build(&consensus, &execution).await?;
+            match burn::preflight::check(&execution, block, root, pool, seed).await? {
+                burn::preflight::SlotState::Empty => {
+                    println!("Execution RPC verified an empty slot for gate {pool}, seed {seed} at finalized block {block} ({root}). RPC check only.");
+                    Ok(())
+                }
+                burn::preflight::SlotState::Recorded => bail!(
+                    "redemption key already recorded at finalized block {block}; check recovery before taking further action"
+                ),
+            }
+        });
+    }
     if mode == "vkey" {
         // the program's vkey: the `gateVkey` a pool for this build names
         let elf: &'static [u8] = Box::leak(std::fs::read(need("elf")?)?.into_boxed_slice());

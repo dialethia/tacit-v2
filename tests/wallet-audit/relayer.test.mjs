@@ -519,4 +519,35 @@ await t('two payments the chain reverted are both to be replaced: a spend from t
   for (const old of txs(relay)) assert.ok(old.nf.some((nf) => again.tx.nf.includes(nf)), 'each reverted payment shares a note with the retry');
 });
 
+await t('expired session cannot hand off a relay or self payment, even after the journal write', async () => {
+  for (const self of [null, { from: '0x' + '41'.repeat(20) }]) {
+    for (const stop of ['start', 'confirm', 'prove', 'journal']) {
+      const chain = threeNotes(), scanStore = memStore(), relay = relayOf(() => 10n, () => ({ state: 'landed' }));
+      let expired = stop === 'start', proofs = 0, writes = 0;
+      const save = scanStore.set;
+      scanStore.set = async (key, bytes) => {
+        await save(key, bytes);
+        if (key.startsWith('pool-v2-tied:') && ++writes === 1 && stop === 'journal') expired = true;
+      };
+      const w = open(ROOT, chain, relay, {
+        scanStore,
+        assertCurrent() { if (expired) throw Error('expired session'); },
+        confirm: async () => { if (stop === 'confirm') expired = true; return true; },
+        prove: async (input) => { proofs++; if (stop === 'prove') expired = true; return stubProve(input); },
+      });
+      await w.sync();
+      const balance = w.balance(ETH);
+      await assert.rejects(w.withdraw({ recipient: '0x' + '31'.repeat(20), asset: ETH, units: 90n, self }), /expired session/);
+      assert.equal(proofs, ['prove', 'journal'].includes(stop) ? 1 : 0);
+      assert.equal(writes, stop === 'journal' ? 2 : 0);
+      assert.equal(relay.sent.length, 0);
+      assert.equal(w.balance(ETH), balance);
+      assert.equal(w.notes(ETH).some(n => n.pending), false);
+      const reopened = open(ROOT, chain, relay, { scanStore });
+      await reopened.sync();
+      assert.equal(reopened.balance(ETH), balance);
+    }
+  }
+});
+
 done('relayer');

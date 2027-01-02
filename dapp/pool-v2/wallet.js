@@ -156,7 +156,7 @@ export function checkQuote(q, { chainId, relayers = null, maxFee = null, now = D
 const noAloneRelay = (e) => !!e?.rejected && /^mode is\b/.test(String(e?.message ?? ''));
 const ownAccountOnly = () => Object.assign(new Error("The relayer does not send this pool's spends for now. Nothing was spent. You can send this one from your own Ethereum wallet."), { fastOff: true, rejected: true, ownAccount: true });
 
-export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc, relay, prove, store = null, logStep = undefined, relayers = null, confirm = null, scanStore = null,
+export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc, relay, prove, store = null, logStep = undefined, relayers = null, confirm = null, scanStore = null, assertCurrent = () => {},
   layout = 'dual', garnish = null, onProgress = null, memoRho = 'bound', txbtc = null }) {
   if (layout !== 'dual' && layout !== 'bls') throw new Error(`pool-v2: no proof layout ${layout}`);
   if (memoRho !== 'bound' && memoRho !== 'unbound') throw new Error(`pool-v2: no memo rho rule ${memoRho}`);
@@ -254,9 +254,11 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   // Proves a spend in `mode`. buildSpend reads the switch again before and after a fast proof and hands none on once it is thrown (the
   // pool would refuse it): the same spend, to the same payee with the same fee and relayer, is then proven once more with its packet alone
   async function proveSpend(fields, mode) {
+    assertCurrent();
     if (mode == null) return buildSpend({ ...fields, prove, ...proving });
     try { return await buildSpend({ ...fields, prove, ...proving, mode }); } catch (e) {
       if (mode !== 'fast' || !e?.fastOff) throw e;
+      assertCurrent();
       return buildSpend({ ...fields, prove, ...proving, mode: 'alone' });
     }
   }
@@ -353,6 +355,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   // left this device, unless a later spend has tied the same notes since
   let ties = 0;
   async function tie(inputs, paid = null) {
+    assertCurrent();
     const nfs = new Set(inputs.map((n) => n.nf));
     let g = tied.find((h) => h.nfs.size === nfs.size && [...nfs].every((nf) => h.nfs.has(nf)));
     const made = !g, added = paid != null && !g?.paid.includes(paid);
@@ -363,12 +366,14 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     // Even a repeat using identical notes must check the latest stored version.
     await keepTied();
     if (keptTied?.blocked) throw journalError();
-    if (paid != null) g.out.add(paid);
     const undo = async () => {
       if (g.seq !== seq || !(made || added)) return;
       if (made) { const i = tied.indexOf(g); if (i >= 0) tied.splice(i, 1); } else g.paid.splice(g.paid.indexOf(paid), 1);
       await keepTied();
     };
+    // The session can end while the journal is being written. Nothing has left yet.
+    try { assertCurrent(); } catch (e) { await undo(); throw e; }
+    if (paid != null) g.out.add(paid);
     return { group: g, undo };
   }
   // the notes of a proven spend are held out of the next one: those this spend newly held are returned, to free if it never leaves
@@ -431,7 +436,9 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     try { return await prepareSpend(options); } finally { spending = false; }
   }
   async function prepareSpend({ asset, pay = [], exit = 0n, recipient, to = pool, fn = 'transact', caller, exitData, maxFee = null, self = null, payee = null, show = null }) {
+    assertCurrent();
     await synced();
+    assertCurrent();
     if (keptTied?.blocked) throw journalError();
     const amount = pay.reduce((a, p) => a + BigInt(p.v), 0n) + BigInt(exit);
     // a relayed spend that reverted on chain stays good (no deadline, its root stays known, anyone may send it) and its notes are held
@@ -460,6 +467,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     const open = new Set(); // notes of a spend of unknown fate: held out of every spend but one to the same payee
     for (const g of redo) if (g.unsure) for (const nf of g.nfs) open.add(nf);
     const ask = async (shown) => {
+      assertCurrent();
       if (confirm && !(await confirm(shown))) throw Object.assign(new Error('Cancelled. Nothing was sent.'), { cancelled: true });
     };
     if (self) {
@@ -481,6 +489,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
         group.out.delete(paid);
         return unsent ? undo() : undefined;
       };
+      try { assertCurrent(); } catch (e) { await release({ unsent: true }); throw e; }
       return { self: true, fee: 0n, tx, call: { to, data: txCall(fn, tx) }, release };
     }
     // a reverted spend stays good (no deadline, its root stays known, anyone may send it) and its notes are held out of relayed spends, so
@@ -493,9 +502,11 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     const exitBytes = exitData == null ? 0 : toBytes(exitData).length;
     const mode = await proofMode();
     let q;
+    assertCurrent();
     try { q = await relay.quote({ to, asset, ...(mode ? { mode, exitBytes } : {}) }); } catch (e) {
       throw mode === 'alone' && noAloneRelay(e) ? ownAccountOnly() : e;
     }
+    assertCurrent();
     const exclude = open.size ? new Set([...pending].filter((nf) => !open.has(nf))) : pending;
     const pick = { exclude, first: first(), must };
     const { fee: shaped } = shapeOf({ scanner, asset: BigInt(asset), pay, exit, fees: quoteFees(q), ...pick });
@@ -516,6 +527,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     const { group, undo } = await tie(inputs, paid);
     const added = holdNotes(inputs);
     try {
+      // Awaiting tie also gives the host a turn before submission.
+      try { assertCurrent(); } catch (cause) { throw Object.assign(new Error(cause.message, { cause }), { unsent: true }); }
       const sent = await relay.submit({ to, data: txCall(fn, tx) });
       // the relayer keeps it and sends it on its next round: `settled()` follows it until it is mined, fails or is refused (those free its
       // notes, a refusal meaning prove again with a new quote; a spend the chain reverted keeps them out: the relayer will not send them

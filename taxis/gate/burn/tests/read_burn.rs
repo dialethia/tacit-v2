@@ -688,3 +688,37 @@ async fn different_horizon_stops_before_backup_proof() {
     assert_eq!(e.to_string(), "gate getters disagree");
     assert_eq!(b.log.lock().unwrap().len(), 4);
 }
+
+#[tokio::test]
+async fn fallback_requires_kind_two_on_each_provider() {
+    let f = kind2();
+    for kind in [1, 3] {
+        for unsupported_primary in [true, false] {
+            let unsupported = mock(move |method, params| match method {
+                "eth_chainId" => json!({"result":"0x1"}),
+                "eth_call" if params[0]["data"] == selector("KIND()") => word(kind),
+                "eth_call" if params[0]["data"] == selector("LOCK_VERSION()") => word(1),
+                "eth_call" => word(HORIZON),
+                _ => window_error(),
+            });
+            let supported = endpoint("0x1", 1, window_error());
+            let (primary, backup) = if unsupported_primary {
+                (&unsupported, &supported)
+            } else {
+                (&supported, &unsupported)
+            };
+            let error = Providers::new(&primary.url, &backup.url)
+                .unwrap()
+                .check(1, BLOCK, f.root, f.pool, f.seed)
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "preflight requires a versioned gate");
+            let log = unsupported.log.lock().unwrap();
+            assert!(log.iter().any(|(_, p)| p[0]["data"] == selector("KIND()")));
+            assert!(log.iter().all(|(method, _)| method != "eth_getProof"));
+            if unsupported_primary {
+                assert!(backup.log.lock().unwrap().is_empty());
+            }
+        }
+    }
+}

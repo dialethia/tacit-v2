@@ -176,6 +176,14 @@ The other form is a manifest: `ipfs://<cid>` of a text with one line a part, `<s
 <cid>`, for hosts that do not serve a 31 GB object. `checker-fetch.sh` reads both, and `share-parts.mjs` joins the parts.
 A manifest is trusted for nothing: `checker-check.sh` reads the joined files.
 
+On a multipart retry with the same manifest, the downloader reads cached ranges
+from disk and checks each at its own offset. It downloads missing or mismatched
+ranges again and refreshes the two small files. Budget a local read of up to
+31.5 GB per cached share. Use a dedicated download directory with one writer
+per slot. A different manifest can replace the file. Plain HTTP downloads
+without a manifest still resume by size. Run the offline regression with
+`node --test share-parts.test.mjs` from this directory.
+
 ### What a maker's machine needs
 
 Measured on 27 Dec 2026 at a lock's real size (the run's `RESULTS.md`, sections 7 and 9.4). None of these is an

@@ -105,7 +105,11 @@ async function fetchPart(p, fh, at) {
       for await (const c of r.body) {
         alive();
         if (got + c.length > p.size) again('longer than the manifest says');
-        await fh.write(c, 0, c.length, at + got);
+        for (let offset = 0; offset < c.length;) {
+          const { bytesWritten } = await fh.write(c, offset, c.length - offset, at + got + offset);
+          if (!bytesWritten) throw new Error('write made no progress');
+          offset += bytesWritten;
+        }
         hash.update(c); got += c.length;
       }
       if (got < p.size) throw new Error(`stopped at ${got} of ${p.size} bytes`);
@@ -117,22 +121,37 @@ async function fetchPart(p, fh, at) {
   throw new Error(`could not fetch ${p.file} ${p.part}: ${last.cause?.code || last.message}`);
 }
 export async function fetchShare(from, slot, dir) {
+  if (![SHARE_BYTES, PART_BYTES, JOBS, TRIES].every(n => Number.isSafeInteger(n) && n > 0)) throw new Error('invalid fetch settings');
   const parts = readManifest(await manifestText(from), slot), share = parts.filter((p) => p.file === 'share.lock');
   const mark = join(dir, '.parts'), want = listingHash(parts), tmp = join(dir, 'share.lock.part'), full = join(dir, 'share.lock');
   mkdirSync(mark, { recursive: true });
-  const done = (p) => join(mark, p.sha256);
+
   // a folder begun with another manifest is begun again
   const of = join(mark, 'of');
   if (!existsSync(of) || readFileSync(of, 'utf8') !== want) { gone(tmp); gone(full); writeFileSync(of, want); }
-  if (!existsSync(full)) {
-    if (!existsSync(tmp)) for (const p of share) gone(done(p));
+  // A digest alone cannot identify a position. Ignore old completion markers:
+  // reuse a range only after hashing the bytes at that offset, even after rename.
+  const cached = existsSync(full) ? full : tmp;
+  const file = cached === full ? 'share.lock' : 'share.lock.part';
+  const size = existsSync(cached) ? statSync(cached).size : 0;
+  const missing = [];
+  for (const p of share) {
+    if (span(p).end >= size || await hashPart(dir, { ...p, file }) !== p.sha256) {
+      missing.push(p);
+    }
+  }
+  if (missing.length || size !== SHARE_BYTES) {
+    if (cached === full) renameSync(full, tmp);
     const fh = await open(tmp, existsSync(tmp) ? 'r+' : 'w');
     try {
-      let n = share.filter((p) => existsSync(done(p))).length;
-      await pool(share.filter((p) => !existsSync(done(p))), JOBS, async (p) => {
-        await fetchPart(p, fh, Number(p.part) * PART_BYTES); await fh.datasync(); writeFileSync(done(p), '');
+      if (size > SHARE_BYTES) await fh.truncate(SHARE_BYTES);
+      let n = share.length - missing.length;
+      await pool(missing, JOBS, async (p) => {
+        await fetchPart(p, fh, Number(p.part) * PART_BYTES);
         console.log(`part ${p.part}: ${++n} of ${share.length}`);
       });
+      if ((await fh.stat()).size !== SHARE_BYTES) throw new Error('wrong assembled share size');
+      await fh.datasync();
     } finally { await fh.close(); }
     renameSync(tmp, full);
   }

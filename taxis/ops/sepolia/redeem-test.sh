@@ -650,7 +650,25 @@ s_vault() {
 }
 p_burned() { [ "$(w "$GATE" "redeemKeyOf(bytes32)(bytes32)" "$(val SEED)")" != "$ZERO32" ]; }
 s_burn() {
-  ensure 3 40 p_burned -- as asker "$OPS/redeem-commit.sh" "$(val NFT)" "$G/redeem.secret" send || return 1
+  local recorded prepared output
+  recorded=$(w "$GATE" "redeemKeyOf(bytes32)(bytes32)" "$(val SEED)") || return 1
+  [[ "$recorded" =~ ^0x[0-9a-fA-F]{64}$ ]] || return 1
+  if [ "$recorded" = "$ZERO32" ]; then
+    # Testnet only. Keep the first commitment across retries and driver restarts.
+    if ! have BURN_KEY; then
+      output=$(as asker "$OPS/redeem-commit.sh" "$(val NFT)" "$G/redeem.secret") || return 1
+      prepared=$(awk '$1 == "key" {print $2}' <<<"$output")
+      [[ "$prepared" =~ ^0x[0-9a-f]{64}$ ]] || return 1
+      keep BURN_KEY "$prepared" || return 1
+    fi
+    prepared=$(val BURN_KEY) || return 1
+    [[ "$prepared" =~ ^0x[0-9a-f]{64}$ ]] && [ -f "$G/redeem.secret" ] || return 1
+    ensure 3 40 p_burned -- as asker "$OPS/redeem-commit.sh" "$(val NFT)" "$G/redeem.secret" send "$prepared" || return 1
+    recorded=$(w "$GATE" "redeemKeyOf(bytes32)(bytes32)" "$(val SEED)") || return 1
+  fi
+  if have BURN_KEY; then
+    [ "$recorded" = "$(val BURN_KEY)" ] || { echo "gate differs from the prepared burn key"; return 1; }
+  fi
   [ -f "$G/redeem.secret" ] || { echo "the lock is burned and $G/redeem.secret is not there"; return 1; }
   have BURN_SEEN || keep BURN_SEEN "$(blk)"
   say "burned: the gate holds the key $(w "$GATE" "redeemKeyOf(bytes32)(bytes32)" "$(val SEED)") (seen at block $(val BURN_SEEN))"

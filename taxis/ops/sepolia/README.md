@@ -283,7 +283,7 @@ Foundry's `cast` to exercise this step with simulated reads and sends.
 | `13-show` | `show.sh` | the payment's confirmations on the relay, and `DELAY` |
 | `14-finalize` | `finalize.sh` | the mint wait and the mint confirmations |
 | `15-vault` | `vault-deposit.sh`, `vault-wrap.sh`, then `vault-unwrap.sh` and `vault-withdraw.sh` | |
-| `16-burn` | `redeem-commit.sh <nft> <secret file> send` | |
+| `16-burn` | `redeem-commit.sh <nft> <secret file>` then `send <prepared key>` | Testnet automatically saves BURN_KEY before sending and reuses it on restart. This does not back up the secret. |
 | `17-inputs` | `taxis-gate-host inputs --save` against each beacon node in turn | the burn's block to be final |
 | `18-execute`, `19-gate-proof` | `taxis-gate-host execute`, then `groth16`, from the saved inputs | free memory |
 | `20-export`, `21-open` | `export`; `checker-fetch.sh` for both files, `open-prep.sh`, `taxis open` | |

@@ -334,7 +334,7 @@ Whoever owns a lock's NFT can burn it and take the coin on Bitcoin. If the NFT i
 
 | Step | Command | Needs | Prints |
 |---|---|---|---|
-| 1. Burn, naming a key | `redeem-commit.sh <nft id> <secret file> [send]` | `KEY_FILE` of the NFT's owner | the key; with `send`, the transaction, then the key as the gate holds it |
+| 1. Burn, naming a key | `redeem-commit.sh <nft id> <secret file> [send <prepared key>]` | `KEY_FILE` of the NFT's owner | the key; with `send`, the transaction, then the key as the gate holds it |
 | 2. Wait | (nothing) | the burn's block finalized on Ethereum (about 13 minutes) | |
 | 3. Gather the proof's inputs | `taxis-gate-host inputs --consensus-rpc <url> --execution-rpc <url> --pool $GATE --seed <seed> --key <secret file> --save <file>` | a beacon node and an execution node | a file that holds all the program reads but the secret |
 | 4. Prove the burn | `taxis-gate-host groth16 --elf <gate program> --load <file> --key <secret file> --nonce <w0,w1,w2,w3>` | the gate program's pinned build, the circuit files, a large machine | the proof and its public values |
@@ -344,7 +344,13 @@ Whoever owns a lock's NFT can burn it and take the coin on Bitcoin. If the NFT i
 | 8. Spend | import `tr(<that key>)` into a Bitcoin wallet, then `spend-bitcoind.sh <wallet> <destination>` | `BITCOIN_CLI` | the txid |
 
 - `<secret file>` holds the 32 bytes the key is made of. `redeem-commit.sh` makes it (mode 600) and never prints it.
-  **Back it up before you send**: after the burn, only its holder can make the proof that opens the lock.
+  First run with only the NFT ID and a private file path. Save the public `key 0x…` value it prints.
+  **Back up the file before sending.** Restore the backup to a separate private path and run preparation
+  against that copy. Check that the key matches the original. Keep both copies private until the coin is spent.
+  Then repeat the original command with `send <prepared key>`, using the saved public key. Never pass the
+  file contents on the command line. A bare `send` is refused. Sending cannot create a missing file and
+  stops if the derived key differs. This comparison cannot establish that you retained a working backup.
+  The burn is irreversible. Afterward only the holder of the secret can make the opening proof.
 - The lock's key in step 7 is the internal key: the coin is at the taproot output of that key with no script tree. A
   wallet that takes a `tr(<key>)` descriptor applies the tweak itself (`sepolia/signet-wallet.sh` with `KIND=tr` does
   the import on a test network without printing the key).

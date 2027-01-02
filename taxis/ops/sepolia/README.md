@@ -289,6 +289,13 @@ Foundry's `cast` to exercise this step with simulated reads and sends.
 | `20-export`, `21-open` | `export`; `checker-fetch.sh` for both files, `open-prep.sh`, `taxis open` | |
 | `22-spend` | `signet-wallet.sh`, `spend-bitcoind.sh` back to the paying wallet | one confirmation of a spend of the shown output |
 
+If someone finalized while the driver was down, step 14 reads the issued NFT directly from the gate.
+It checks the lock receipt against the saved funding transaction, seed, output key, amount and class, and
+checks that the outpoint identifies that NFT. It restores a missing `PAYID` from the transaction and output
+index. A restart past step 14 repeats this check, even after burn, because the lock retains the receipt.
+If the read fails or a saved identifier disagrees, inspect the RPC and run state before clearing `FAILED`.
+Preserve the saved identifiers and step markers. Recovery does not require another payment.
+
 Step 15 records the lock seed in `state/BURN_PREP_SEED` after vault withdrawal. Step 16 can create
 a recovery file only for that seed, before a burn key is saved. A zero gate reply can be stale.
 
@@ -301,13 +308,6 @@ with the original NFT and the run’s `gate/redeem.secret` path before resuming.
 
 From the repository root, run `python3 -B taxis/ops/test-redeem-commit.py` with Bash and Node.js
 for the offline preparation and restart checks.
-
-If someone finalized while the driver was down, step 14 reads the issued NFT directly from the gate.
-It checks the lock receipt against the saved funding transaction, seed, output key, amount and class, and
-checks that the outpoint identifies that NFT. It restores a missing `PAYID` from the transaction and output
-index. A restart past step 14 repeats this check, even after burn, because the lock retains the receipt.
-If the read fails or a saved identifier disagrees, inspect the RPC and run state before clearing `FAILED`.
-Preserve the saved identifiers and step markers. Recovery does not require another payment.
 
 Step 22 checks the decoded inputs from Bitcoin Core’s verbose `gettransaction` against the saved `TXID` and
 `PAYID` reconciled at step 14. A wallet history entry alone cannot complete the run. If the lock wallet has

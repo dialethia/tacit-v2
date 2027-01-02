@@ -61,9 +61,10 @@ function browser() {
   };
   sim.mount = async () => {
     const nodes = {};
+    const buttons = [{ disabled: false }, { disabled: false }];
     const card = {
       setAttribute() {},
-      querySelectorAll: () => [],
+      querySelectorAll: () => buttons,
       querySelector: (s) =>
         (nodes[s.split('"')[1]] ??= {
           classList: { toggle() {} },
@@ -431,5 +432,49 @@ test('only a definite provider refusal marks a prepared payment unsent after han
     await form.submit({ target: form });
     assert.equal(s.calls.length, 1);
     assert.deepEqual(released, [code === 4001 ? { unsent: true } : undefined]);
+  }
+});
+
+test('handoff accepts equivalent chain quantities and keeps the canonical transaction chain', async () => {
+  for (const network of [1, '1', '0x01']) {
+    const s = browser(), a = await s.mount();
+    s.network = network;
+    await a.submit();
+    assert.equal(s.calls.length, 1);
+    assert.equal(s.calls[0].chainId, '0x1');
+  }
+});
+
+test('handoff refuses a non-quantity even when BigInt would coerce it to the expected chain', async () => {
+  const s = browser(), a = await s.mount();
+  s.onAccounts = () => { s.network = true; };
+  await a.submit();
+  assert.match(a.status(), /changed/);
+  assert.equal(s.calls.length, 0);
+  assert.equal(a.wallet.nextDeposit(), 0);
+});
+
+test('host refresh visibly blocks payment and restores prior controls on success and failure', async () => {
+  const s = browser(), a = await s.mount();
+  const [submit, unavailable] = a.card.querySelectorAll('button');
+  unavailable.disabled = true;
+  a.nodes.status.textContent = 'Check your previous transaction.';
+  for (const fail of [false, true]) {
+    let finish;
+    const wait = new Promise(resolve => { finish = resolve; });
+    a.wallet.sync = async () => { await wait; if (fail) throw Error('offline'); };
+    const reading = a.refresh();
+    assert.equal(submit.disabled, true);
+    assert.equal(a.nodes.reading.textContent, 'Reading pool v2…');
+    await a.submit();
+    assert.equal(s.calls.length, 0);
+    finish();
+    if (fail) await assert.rejects(reading, /offline/);
+    else await reading;
+    assert.equal(a.nodes.reading.textContent, '');
+    assert.equal(a.status(), 'Check your previous transaction.');
+    assert.equal(submit.disabled, false);
+    assert.equal(unavailable.disabled, true);
+    assert.equal(s.calls.length, 0);
   }
 });

@@ -252,6 +252,7 @@ export function mountPoolV2Card(el, host = {}) {
 <form data-pv2="shield"><label for="pv2-sa">Shield ETH from your Ethereum wallet</label><div class="pv2-row"><input id="pv2-sa" name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off"><button>Shield</button></div></form>
 <form data-pv2="send"><label for="pv2-to">Send privately to a pool v2 address</label><textarea id="pv2-to" name="to" placeholder="tacitp2:…"></textarea><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to send in ETH"><button>Send</button></div><label class="pv2-self"><input type="checkbox" name="self"> Send it from my own Ethereum wallet (no relayer; you pay the gas, and your account shows as the sender)</label></form>
 <form data-pv2="withdraw"><label for="pv2-wd">Withdraw to an Ethereum address</label><input id="pv2-wd" name="to" placeholder="0x…" autocomplete="off"><div class="pv2-row"><input name="amount" inputmode="decimal" placeholder="0.01" autocomplete="off" aria-label="Amount to withdraw in ETH"><button>Withdraw</button></div><label class="pv2-self"><input type="checkbox" name="self"> Send it from my own Ethereum wallet (no relayer; you pay the gas, and your account shows as the sender)</label></form>
+<div data-pv2="reading" role="status"></div>
 <div class="pv2-st" data-pv2="status" role="status"></div>`;
   const $ = (k) => card.querySelector(`[data-pv2="${k}"]`);
   let busy = false;
@@ -420,8 +421,11 @@ export function mountPoolV2Card(el, host = {}) {
         eth.request({ method: 'eth_accounts' }), eth.request({ method: 'eth_chainId' }),
       ]);
       assertCurrent();
+      // Some providers return a number or a zero-padded quantity.
+      const validChain = typeof chain === 'string' ? /^(?:0x[0-9a-f]+|[0-9]+)$/i.test(chain)
+        : Number.isSafeInteger(chain) || typeof chain === 'bigint';
       if (changed || host.getProvider?.() !== eth || !Array.isArray(accounts) ||
-          accounts[0]?.toLowerCase() !== from.toLowerCase() || chain?.toLowerCase() !== chainId) {
+          accounts[0]?.toLowerCase() !== from.toLowerCase() || !validChain || BigInt(chain) !== BigInt(chainId)) {
         throw new Error('Wallet account or network changed. Review the payment again.');
       }
       requested = true;
@@ -514,6 +518,16 @@ export function mountPoolV2Card(el, host = {}) {
   return { refresh: async () => {
     if (busy) return;
     busy = true;
-    try { await refresh(); } finally { busy = false; }
+    // Keep the previous transaction outcome visible while the host reads.
+    const buttons = Array.from(card.querySelectorAll('button')).filter(b => !b.disabled);
+    try {
+      buttons.forEach(b => { b.disabled = true; });
+      $('reading').textContent = 'Reading pool v2…';
+      await refresh();
+    } finally {
+      busy = false;
+      $('reading').textContent = '';
+      buttons.forEach(b => { b.disabled = false; });
+    }
   }, wallet: () => w };
 }

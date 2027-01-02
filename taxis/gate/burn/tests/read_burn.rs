@@ -477,3 +477,136 @@ async fn preflight_refuses_a_proven_account_without_code_despite_getter_replies(
     let err = check(&n.url, BLOCK, f.root, f.pool, f.seed).await.unwrap_err();
     assert_eq!(err.to_string(), "gate has no code");
 }
+
+use taxis_gate_burn::preflight::Providers;
+
+fn window_error() -> Value {
+    json!({"error":{"code":-32603,"message":"distance to target block exceeds maximum proof window"}})
+}
+
+fn endpoint(chain: &str, version: u64, proof: Value) -> Mock {
+    let chain = chain.to_owned();
+    mock(move |method, params| match method {
+        "eth_chainId" => json!({"result":chain}),
+        "eth_call" if params[0]["data"] == selector("KIND()") => word(2),
+        "eth_call" if params[0]["data"] == selector("LOCK_VERSION()") => word(version),
+        "eth_call" if params[0]["data"] == selector("HORIZON()") => word(HORIZON),
+        "eth_getProof" => proof.clone(),
+        _ => panic!("unexpected method"),
+    })
+}
+
+#[tokio::test]
+async fn proof_window_repeats_the_entire_query_at_one_checkpoint() {
+    for expected in [SlotState::Recorded, SlotState::Empty] {
+        let mut f = kind2();
+        if expected == SlotState::Empty {
+            f.seed = B256::repeat_byte(2);
+            let slot = redeem_key_slot(f.seed);
+            let sp = &mut f.json["proof"]["storageProof"][0];
+            sp["key"] = json!(format!("{slot:#x}"));
+            sp["value"] = json!("0x0");
+            sp["proof"].as_array_mut().unwrap().truncate(1);
+        }
+        let a = endpoint("0x1", 1, window_error());
+        let b = endpoint("0x1", 1, json!({"result":f.json["proof"]}));
+        let pair = Providers::new(&a.url, &b.url).unwrap();
+        assert_eq!(
+            pair.check(1, BLOCK, f.root, f.pool, f.seed).await.unwrap(),
+            expected
+        );
+        let log = a.log.lock().unwrap();
+        assert_eq!(*log, *b.log.lock().unwrap());
+        assert_eq!(log.len(), 5);
+        assert_eq!(log[0], ("eth_chainId".into(), json!([])));
+        for (method, params) in &log[1..] {
+            assert_eq!(
+                params.as_array().unwrap().last().unwrap(),
+                "0x2a",
+                "{method}"
+            );
+        }
+        assert_eq!(
+            log[4],
+            (
+                "eth_getProof".into(),
+                json!([
+                    f.pool.to_string(),
+                    [format!("{:#x}", redeem_key_slot(f.seed))],
+                    "0x2a"
+                ])
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn terminal_responses_keep_the_backup_private() {
+    let f = kind2();
+    let b = endpoint("0x1", 1, window_error());
+    let proof = json!({"result":f.json["proof"]});
+    let mut ambiguous = window_error();
+    ambiguous["result"] = Value::Null;
+    for (chain, root, reply, recorded) in [
+        ("0x1", f.root, proof.clone(), true),
+        ("0x1", B256::ZERO, proof, false),
+        ("0x1", f.root, ambiguous, false),
+        ("0x1", f.root, json!({"result":{}}), false),
+        (
+            "0x1",
+            f.root,
+            json!({"error":{"code":-32603,"message":"private-marker"}}),
+            false,
+        ),
+        ("0x2", f.root, window_error(), false),
+    ] {
+        let a = endpoint(chain, 1, reply);
+        let pair = Providers::new(&format!("{}/private-marker", a.url), &b.url).unwrap();
+        let result = pair.check(1, BLOCK, root, f.pool, f.seed).await;
+        if recorded {
+            assert_eq!(result.unwrap(), SlotState::Recorded);
+        } else {
+            assert!(!format!("{:#}", result.unwrap_err()).contains("private-marker"));
+        }
+        assert!(b.log.lock().unwrap().is_empty());
+    }
+    let a = mock(|_, _| window_error());
+    assert!(Providers::new(&a.url, &b.url)
+        .unwrap()
+        .check(1, BLOCK, f.root, f.pool, f.seed)
+        .await
+        .is_err());
+    assert!(b.log.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn backup_must_agree_and_verify() {
+    let f = kind2();
+    for (chain, version, reply, count) in [
+        ("0x2", 1, window_error(), 1),
+        ("0x1", 2, window_error(), 4),
+        ("0x1", 1, window_error(), 5),
+        ("0x1", 1, json!({"result":{}}), 5),
+    ] {
+        let a = endpoint("0x1", 1, window_error());
+        let b = endpoint(chain, version, reply);
+        assert!(Providers::new(&a.url, &b.url)
+            .unwrap()
+            .check(1, BLOCK, f.root, f.pool, f.seed)
+            .await
+            .is_err());
+        assert_eq!(b.log.lock().unwrap().len(), count);
+    }
+}
+
+#[test]
+fn fallback_requires_two_explicit_http_endpoints() {
+    for backup in [
+        "file:///bad",
+        "http://localhost/",
+        "http://localhost/#fragment",
+        "",
+    ] {
+        assert!(Providers::new("http://localhost", backup).is_err());
+    }
+}

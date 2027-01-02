@@ -2,7 +2,7 @@
 //! checks it natively first (so nothing is proven that the program would refuse), writes the program's input and
 //! runs it.
 //!
-//!   taxis-gate-host preflight --consensus-rpc <url> --execution-rpc <url> --pool <gate> --seed <seed> [--fork-witness <file>]
+//!   taxis-gate-host preflight --consensus-rpc <url> --execution-rpc <url> --pool <gate> --seed <seed> [--fork-witness <file>] [--fallback-execution-rpc <url>]
 //!   taxis-gate-host <mode> --elf <gate ELF> --consensus-rpc <url> --execution-rpc <url>
 //!       [--pool 0x.. --seed 0x.. --key <file with the redeemer's 32-byte secret, hex>]
 //!       [--nonce w0,w1,w2,w3] [--stdin-out <file>] [--other-groth16-key] [--save <file>] [--fork-witness <file>]
@@ -101,8 +101,12 @@ fn need(name: &str) -> Result<String> {
 }
 
 async fn eth(rpc: &str, method: &str, params: Value) -> Result<Value> {
-    let r: Value = reqwest::Client::new()
-        .post(rpc)
+    let client = if has("fallback-execution-rpc") {
+        reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?
+    } else {
+        reqwest::Client::new()
+    };
+    let r: Value = client.post(rpc)
         .json(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
         .send()
         .await?
@@ -215,7 +219,7 @@ fn reached(input: &GateInputs) -> Result<(saved::Finalized, u64)> {
 
 async fn build(consensus: &str, execution: &str) -> Result<(GateInputs, u64, B256)> {
     let rpc = <HttpRpc as ConsensusRpc<S>>::new(consensus);
-    let chain_id: u64 = u64::from_str_radix(eth(execution, "eth_chainId", json!([])).await?.as_str().unwrap().trim_start_matches("0x"), 16)?;
+    let chain_id: u64 = u64::from_str_radix(eth(execution, "eth_chainId", json!([])).await?.as_str().context("invalid chain ID")?.trim_start_matches("0x"), 16)?;
     ensure!(chain_id == chain::CHAIN_ID, "the execution RPC is chain {chain_id}, this build is {}", chain::CHAIN_ID);
 
     let bootstrap = rpc.get_bootstrap(chain::ANCHOR).await.map_err(|e| anyhow!("bootstrap: {e}"))?;
@@ -376,18 +380,26 @@ fn main() -> Result<ExitCode> {
         std::env::set_var("RUST_MIN_STACK", THREAD_STACK.to_string());
     }
     let mode = std::env::args().nth(1).context("mode: preflight | vkey | inputs | execute | core | compressed | groth16")?;
+    ensure!(mode == "preflight" || !has("fallback-execution-rpc"), "fallback is preflight only");
     if mode == "preflight" {
         let args: Vec<_> = std::env::args().skip(2).collect();
         let mut seen = std::collections::HashSet::new();
         for pair in args.chunks(2) {
             ensure!(pair.len() == 2 && !pair[1].starts_with("--")
-                && matches!(pair[0].as_str(), "--pool" | "--seed" | "--execution-rpc" | "--consensus-rpc" | "--fork-witness")
+                && matches!(pair[0].as_str(), "--pool" | "--seed" | "--execution-rpc" | "--consensus-rpc" | "--fork-witness" | "--fallback-execution-rpc")
                 && seen.insert(&pair[0]), "invalid or duplicate preflight option");
         }
         let pool = Address::from_str(&need("pool")?)?;
         let seed = B256::from_str(&need("seed")?)?;
         let (consensus, execution) = (need("consensus-rpc")?, need("execution-rpc")?);
         return tokio::runtime::Runtime::new()?.block_on(async {
+            if let Some(backup) = arg("fallback-execution-rpc") {
+                let nodes = burn::preflight::Providers::new(&execution, &backup)?;
+                let (_, block, root) = build(&consensus, &execution).await
+                    .map_err(|_| anyhow!("could not establish the primary checkpoint"))?;
+                let state = nodes.check(chain::CHAIN_ID, block, root, pool, seed).await?;
+                return Ok(preflight_status(state, block, root, pool, seed));
+            }
             let (_, block, root) = build(&consensus, &execution).await?;
             let state = burn::preflight::check(&execution, block, root, pool, seed).await?;
             Ok(preflight_status(state, block, root, pool, seed))

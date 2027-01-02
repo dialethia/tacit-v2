@@ -140,7 +140,7 @@ export async function fetchShare(from, slot, dir) {
       missing.push(p);
     }
   }
-  if (missing.length || size !== SHARE_BYTES) {
+  if (cached === tmp || missing.length || size !== SHARE_BYTES) {
     if (cached === full) renameSync(full, tmp);
     const fh = await open(tmp, existsSync(tmp) ? 'r+' : 'w');
     try {

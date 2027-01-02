@@ -87,3 +87,29 @@ test('failed repair stays partial and a changed manifest starts over', async t =
   writeFileSync(list, rows.join('\n'));
   await run(0, 1, 2, 3);
 });
+
+test('restart after the last write promotes the complete partial without downloading any range', async t => {
+  const { run, full, tmp } = await fixture(t);
+  await run(0, 1, 2, 3);
+  renameSync(full, tmp);
+  await run();
+  await run();
+});
+
+test('short writes finish each range before it counts as downloaded', async t => {
+  const { run, full, dir, bodies } = await fixture(t);
+  const { open } = await import('node:fs/promises');
+  const handle = await open(full, 'w');
+  const proto = Object.getPrototypeOf(handle);
+  await handle.close();
+  const write = proto.write;
+  let shortened = 0;
+  t.mock.method(proto, 'write', function (buf, offset, length, position) {
+    if (length > 2) shortened++;
+    return write.call(this, buf, offset, Math.min(length, 2), position);
+  });
+  await run(0, 1, 2, 3);
+  assert.ok(shortened > 0);
+  assert.deepEqual(readFileSync(join(dir, 'checked.bin')), bodies[4]);
+  assert.deepEqual(readFileSync(join(dir, 'proof.bin')), bodies[5]);
+});

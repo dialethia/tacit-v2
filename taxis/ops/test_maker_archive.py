@@ -68,6 +68,41 @@ class Archive(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("wrong share.lock size", r.stderr)
 
+    def test_resumable_download_handoff(self):
+        # Model checker-fetch.sh and share-parts.mjs without fetching a real share.
+        slot = self.root/"1"
+        with tempfile.TemporaryDirectory() as tmp:
+            download = Path(tmp)/"1"
+            slot.rename(download)
+            (download/".parts").mkdir()
+            (download/".parts"/"of").write_text("listing")
+            for name in ("manifest.txt", "parts.txt"):
+                (download/name).write_text("transport metadata")
+            shutil.copytree(download, slot)
+            with self.assertRaisesRegex(ValueError, "slot 1: unexpected"):
+                self.export()
+            self.assertFalse(self.fake.checked)
+            self.assertFalse(self.manifest.exists())
+
+            slot.rename(Path(tmp)/"rejected")
+            slot.mkdir()
+            for name in ("share.lock", "checked.bin", "proof.bin"):
+                shutil.copyfile(download/name, slot/name)
+            pin = self.export()
+            # A later fetch can replace the staged share without changing the archive.
+            (download/"share.lock").write_bytes(b"replacement")
+            self.assertEqual(archive.verify(self.root, pin), 2)
+            for name in (".parts", "manifest.txt", "parts.txt", "share.lock.part"):
+                with self.subTest(name=name):
+                    extra = slot/name
+                    if name == ".parts":
+                        extra.mkdir()
+                    else:
+                        extra.touch()
+                    with self.assertRaisesRegex(ValueError, "slot 1: unexpected"):
+                        archive.verify(self.root, pin)
+                    extra.rename(Path(tmp)/name)
+
     def test_checker_failure(self):
         self.fake.answer = lambda: "wrong"
         with self.assertRaises(ValueError):

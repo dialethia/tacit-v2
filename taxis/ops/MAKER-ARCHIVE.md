@@ -13,6 +13,20 @@ with no other writers. Populate numbered folders from any source, including
 different sources for different slots. Copy only the three named files per slot.
 Never copy an entire maker workspace or unpack an untrusted archive over existing files.
 
+### After a resumable download
+
+Point `checker-fetch.sh` at a separate download directory for each slot. Wait for
+the fetch to finish. A retry with a different manifest can replace `share.lock`,
+so never fetch into an archive. Leave `.parts/`, `manifest.txt`, `parts.txt` and
+any unfinished `share.lock.part` in the download directory.
+
+Copy only `share.lock`, `checked.bin` and `proof.bin` into the matching numbered
+folder of a new archive. Keep the slot numbers unchanged. Allow space for both
+copies. A resumed download may reuse completed parts. Run the full pre-burn
+check below to verify the files against the receipt.
+
+### Export the manifest
+
 From taxis/ops, run the following in place of the normal pre-burn check.
 
     python3 -B preburn.py NFT_ID DIRECTORY --archive

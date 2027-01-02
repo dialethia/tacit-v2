@@ -218,15 +218,30 @@ fn reached(input: &GateInputs) -> Result<(saved::Finalized, u64)> {
 }
 
 async fn build(consensus: &str, execution: &str) -> Result<(GateInputs, u64, B256)> {
+    let mut stage = "initializing";
+    let result = build_checkpoint(consensus, execution, &mut stage).await;
+    if has("fallback-execution-rpc") {
+        // Never include a provider response, URL, witness path or the original error chain.
+        result.map_err(|_| anyhow!("primary checkpoint failed: {stage}"))
+    } else {
+        result
+    }
+}
+
+async fn build_checkpoint(consensus: &str, execution: &str, stage: &mut &'static str) -> Result<(GateInputs, u64, B256)> {
+    *stage = "could not read the execution chain ID";
     let rpc = <HttpRpc as ConsensusRpc<S>>::new(consensus);
     let chain_id: u64 = u64::from_str_radix(eth(execution, "eth_chainId", json!([])).await?.as_str().context("invalid chain ID")?.trim_start_matches("0x"), 16)?;
+    *stage = "wrong execution chain for this build";
     ensure!(chain_id == chain::CHAIN_ID, "the execution RPC is chain {chain_id}, this build is {}", chain::CHAIN_ID);
 
+    *stage = "could not fetch beacon bootstrap";
     let bootstrap = rpc.get_bootstrap(chain::ANCHOR).await.map_err(|e| anyhow!("bootstrap: {e}"))?;
     let now = expected_current_slot(SystemTime::now(), chain::GENESIS_TIME);
     // every handoff from the anchor's period; keep the run that verifies (the last ones may run past the finalized head)
     // a beacon node serves at most 128 updates a request: ask again from where the last answer ended, so an anchor
     // more than 128 periods (about 145 days) back still reaches the head
+    *stage = "could not fetch beacon updates";
     let mut period = calc_sync_period::<S>(chain::ANCHOR_SLOT);
     let mut updates = Vec::new();
     for _ in 0..64 {
@@ -239,6 +254,7 @@ async fn build(consensus: &str, execution: &str) -> Result<(GateInputs, u64, B25
         period += n;
     }
     updates.sort_by_key(|u| *u.signature_slot());
+    *stage = "could not fetch beacon finality update";
     let finality_update = rpc.get_finality_update().await.map_err(|e| anyhow!("finality update: {e}"))?;
     // An update signed after the finality update is never needed to check the finality update, and one can take the
     // walk past the period the finality update was signed in (a node that kept an old finality update through a
@@ -247,12 +263,14 @@ async fn build(consensus: &str, execution: &str) -> Result<(GateInputs, u64, B25
     // than any input kept, the head is an older one (on one chain, the finality update's own), and when none kept is
     // past the anchor there is no head until the node serves a newer finality update.
     updates.retain(|u| *u.signature_slot() <= *finality_update.signature_slot());
+    *stage = "could not read the beacon fork schedule";
     let (node_gloas, later_forks) = node_schedule(consensus).await?;
     if !later_forks.is_empty() {
         eprintln!("forks after Gloas, from the consensus node: {later_forks:?}");
     }
     // A build that pins no Gloas reads it from the chain's state once its walk passes it (`shared::ForkWitness`): the
     // witness is the same file for every lock, made once from public data.
+    *stage = "check --fork-witness file and build compatibility";
     let mut fork_witness = match (arg("fork-witness"), chain::GLOAS) {
         (Some(_), Some(_)) => bail!("this build pins Gloas: it takes no --fork-witness"),
         (Some(file), None) => Some(read_witness(&file)?),
@@ -263,6 +281,7 @@ async fn build(consensus: &str, execution: &str) -> Result<(GateInputs, u64, B25
             eprintln!("note: the fork witness names Gloas at epoch {} version {:02x?}, the consensus node at epoch {} version {:02x?}; the program takes the witness's, if the chain's state bears it out", w.epoch, w.version, g.epoch, g.version);
         }
     }
+    *stage = "supply --fork-witness <file> for Gloas";
     if let (None, None, Some(g)) = (&fork_witness, chain::GLOAS, node_gloas) {
         ensure!(
             g.epoch.saturating_mul(SLOTS_PER_EPOCH) > now,
@@ -273,6 +292,7 @@ async fn build(consensus: &str, execution: &str) -> Result<(GateInputs, u64, B25
     // A walk that ends at a finality update signed before Gloas takes no witness: every update kept is signed before
     // Gloas too, and the witness may need a committee that only an update left out teaches, or be past the walk's
     // reach.
+    *stage = "light-client walk or fork witness verification failed";
     let ends_before_gloas = fork_witness
         .as_ref()
         .is_some_and(|w| finality_update.signature_slot().saturating_sub(1) < w.epoch.saturating_mul(SLOTS_PER_EPOCH));
@@ -320,12 +340,14 @@ async fn build(consensus: &str, execution: &str) -> Result<(GateInputs, u64, B25
     let reached = walk(&input).map_err(|e| anyhow!(e))?;
     // the program reads the head only in the format its slot has (its `state_root`): the same check here, so that no
     // proof is started that the program would refuse
+    *stage = "finalized header format mismatch";
     let head = reached.head.clone();
     let slot = head.beacon().slot;
     ensure!(
         header_format_fits(slot, reached.gloas_epoch(), matches!(head, LightClientHeader::Gloas(_))),
         "the finalized header at slot {slot} does not come in the format its slot has, and the program refuses it as the head. Right after Gloas begins a node serves the last headers finalized before it inside Gloas updates: wait until a block of the Gloas era is finalized, or prove from an input saved before the fork (--load)"
     );
+    *stage = "could not read or verify the finalized execution header";
     let (state_root, number) = match &head {
         LightClientHeader::Gloas(h) => {
             let hash = h.execution_block_hash;
@@ -395,8 +417,7 @@ fn main() -> Result<ExitCode> {
         return tokio::runtime::Runtime::new()?.block_on(async {
             if let Some(backup) = arg("fallback-execution-rpc") {
                 let nodes = burn::preflight::Providers::new(&execution, &backup)?;
-                let (_, block, root) = build(&consensus, &execution).await
-                    .map_err(|_| anyhow!("could not establish the primary checkpoint"))?;
+                let (_, block, root) = build(&consensus, &execution).await?;
                 let state = nodes.check(chain::CHAIN_ID, block, root, pool, seed).await?;
                 return Ok(preflight_status(state, block, root, pool, seed));
             }

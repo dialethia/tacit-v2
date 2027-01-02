@@ -300,12 +300,14 @@ getters and requests `eth_getProof` at the exact block reached by its light clie
 at the chain tip but refuse that older block. Try another endpoint in that case. Never substitute `latest`.
 
 Optionally add `--fallback-execution-rpc "$BACKUP_RPC_URL"` to preflight only. This lets a second
-provider see the same lock query if the primary refuses `eth_getProof` with JSON-RPC -32603 and
+provider see the same lock query if the primary refuses `eth_getProof` with HTTP 2xx, JSON-RPC -32603 and
 `distance to target block exceeds maximum proof window`. Use only endpoints you trust with that information.
 The host establishes one checkpoint with the primary, checks each execution chain ID, repeats the three
 gate getters at the same block and requires agreement before requesting the backup proof. Both paths
 verify against the original root. A recorded key, invalid proof, transport failure, other RPC error or
-checkpoint failure never triggers a retry. This does not configure fallback for redemption or proving.
+checkpoint failure never triggers a retry. In fallback mode, checkpoint errors identify the failed
+step without printing endpoint details. Check the chain build, beacon availability or fork witness as indicated.
+A refusal returned with HTTP 4xx or 5xx stops the check. This does not configure fallback for redemption or proving.
 
 Exit zero means the account and empty redemption slot checked against that finalized state root. Confirm
 the gate, seed and checkpoint yourself. The check does not authenticate the getter replies, establish

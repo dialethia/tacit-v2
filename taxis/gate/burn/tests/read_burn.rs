@@ -64,7 +64,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-fn serve(s: &mut TcpStream, handler: &(dyn Fn(&str, &Value) -> Value + Send + Sync), log: &Log) {
+fn serve(s: &mut TcpStream, handler: &(dyn Fn(&Value) -> Vec<u8> + Send + Sync), log: &Log) {
     let (mut buf, mut tmp) = (Vec::new(), [0u8; 4096]);
     let header_end = loop {
         let n = s.read(&mut tmp).unwrap_or(0);
@@ -88,16 +88,25 @@ fn serve(s: &mut TcpStream, handler: &(dyn Fn(&str, &Value) -> Value + Send + Sy
     let req: Value = serde_json::from_slice(&buf[header_end..header_end + len]).unwrap();
     let method = req["method"].as_str().unwrap().to_string();
     log.lock().unwrap().push((method.clone(), req["params"].clone()));
-    let mut resp = handler(&method, &req["params"]);
-    resp["jsonrpc"] = json!("2.0");
-    resp["id"] = req["id"].clone();
-    let body = serde_json::to_vec(&resp).unwrap();
-    let head = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
-    let _ = s.write_all(head.as_bytes());
-    let _ = s.write_all(&body);
+    let _ = s.write_all(&handler(&req));
+}
+
+fn http_response(status: &str, headers: &str, reply: Value) -> Vec<u8> {
+    let body = reply.to_string();
+    format!("HTTP/1.1 {status}\r\n{headers}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).into_bytes()
+}
+
+fn rpc_response(req: &Value, mut reply: Value) -> Vec<u8> {
+    reply["jsonrpc"] = json!("2.0");
+    reply["id"] = req["id"].clone();
+    http_response("200 OK", "", reply)
 }
 
 fn mock(handler: impl Fn(&str, &Value) -> Value + Send + Sync + 'static) -> Mock {
+    wire_mock(move |req| rpc_response(req, handler(req["method"].as_str().unwrap(), &req["params"])))
+}
+
+fn wire_mock(handler: impl Fn(&Value) -> Vec<u8> + Send + Sync + 'static) -> Mock {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let log: Log = Arc::new(Mutex::new(Vec::new()));
@@ -480,6 +489,7 @@ async fn preflight_refuses_a_proven_account_without_code_despite_getter_replies(
 
 use taxis_gate_burn::preflight::Providers;
 
+// Tenderly returned this error with HTTP 200 at Ethereum block 26765517.
 fn window_error() -> Value {
     json!({"error":{"code":-32603,"message":"distance to target block exceeds maximum proof window"}})
 }
@@ -609,4 +619,72 @@ fn fallback_requires_two_explicit_http_endpoints() {
     ] {
         assert!(Providers::new("http://localhost", backup).is_err());
     }
+}
+
+#[tokio::test]
+async fn only_a_matching_successful_rpc_envelope_can_trigger_fallback() {
+    let f = kind2();
+    let backup = endpoint("0x1", 1, window_error());
+    let redirect = endpoint("0x1", 1, window_error());
+    let location = format!("Location: {}\r\n", redirect.url);
+    let mut refusal = window_error();
+    refusal["id"] = json!(1);
+    refusal["jsonrpc"] = json!("2.0");
+    let mut cases = vec![
+        http_response("307 Temporary Redirect", &location, refusal.clone()),
+        http_response("429 Too Many Requests", "", refusal.clone()),
+        http_response("500 Internal Server Error", "", refusal.clone()),
+        Vec::new(), // drop after reading the request
+    ];
+    for (path, value) in [
+        ("/id", json!(2)),
+        ("/jsonrpc", json!("1.0")),
+        ("/error/code", json!(-32000)),
+        ("/error/code", json!("-32603")),
+    ] {
+        let mut near_miss = refusal.clone();
+        *near_miss.pointer_mut(path).unwrap() = value;
+        cases.push(http_response("200 OK", "", near_miss));
+    }
+    for response in cases {
+        let primary = wire_mock(move |req| match req["method"].as_str().unwrap() {
+            "eth_chainId" => rpc_response(req, json!({"result":"0x1"})),
+            "eth_call" if req["params"][0]["data"] == selector("KIND()") => {
+                rpc_response(req, word(2))
+            }
+            "eth_call" => rpc_response(req, word(1)),
+            "eth_getProof" => response.clone(),
+            _ => panic!("unexpected RPC"),
+        });
+        let pair = Providers::new(&format!("{}/private-marker", primary.url), &backup.url).unwrap();
+        let err = pair
+            .check(1, BLOCK, f.root, f.pool, f.seed)
+            .await
+            .unwrap_err();
+        let detail = format!("{err:?} {err:#}");
+        assert!(!detail.contains("private-marker") && !detail.contains("127.0.0.1"));
+        assert_eq!(primary.log.lock().unwrap().len(), 5);
+        assert!(backup.log.lock().unwrap().is_empty());
+        assert!(redirect.log.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn different_horizon_stops_before_backup_proof() {
+    let f = kind2();
+    let a = endpoint("0x1", 1, window_error());
+    let b = mock(|method, params| match method {
+        "eth_chainId" => json!({"result":"0x1"}),
+        "eth_call" if params[0]["data"] == selector("KIND()") => word(2),
+        "eth_call" if params[0]["data"] == selector("HORIZON()") => word(HORIZON + 1),
+        "eth_call" => word(1),
+        _ => window_error(),
+    });
+    let e = Providers::new(&a.url, &b.url)
+        .unwrap()
+        .check(1, BLOCK, f.root, f.pool, f.seed)
+        .await
+        .unwrap_err();
+    assert_eq!(e.to_string(), "gate getters disagree");
+    assert_eq!(b.log.lock().unwrap().len(), 4);
 }

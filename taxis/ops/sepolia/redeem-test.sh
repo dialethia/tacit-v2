@@ -850,8 +850,13 @@ print(int(sys.argv[1] in wallets))' "$wallet" <<<"$loaded") || return 1
     else
       out=$(BITCOIN_CLI="$cli" "$OPS/spend-bitcoind.sh" "$wallet" "$dest" --chain signet \
         --lock "$got" --funding "$(val TXID):$RECEIPT_VOUT:$SATS" --rate 2 \
-        --max-fee "$PAYOUT_LIMIT" --min-net "$((SATS - PAYOUT_LIMIT))" --journal "$S/payout.json") ||
-        fail "payout stopped, reconcile payout.json and the funding output before resuming"
+        --max-fee "$PAYOUT_LIMIT" --min-net "$((SATS - PAYOUT_LIMIT))" --journal "$S/payout.json") || {
+        [ "$?" = 75 ] && return 1
+        if have payout.json; then
+          fail "payout stopped, reconcile payout.json and the funding output before resuming"
+        fi
+        fail "payout stopped, inspect node and inputs before resuming"
+      }
       [[ "$out" =~ ^txid\ ([0-9a-f]{64})$ ]] || fail "invalid payout result"
       txid=${BASH_REMATCH[1]}
     fi

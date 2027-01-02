@@ -38,7 +38,8 @@ method = args.pop(0)
 if cfg.get('fail') == method:
     sys.exit('SYNTHETIC_ONLY')
 if method == 'getblockchaininfo':
-    result = dict(chain=cfg['chain'], initialblockdownload=False, blocks=1, headers=cfg.get('headers',1))
+    result = dict(chain=cfg['chain'], initialblockdownload=cfg.get('ibd',False) or (root/'sync').exists(), blocks=1, headers=cfg.get('headers',1))
+    if (root/'sync').exists(): (root/'sync').rename(root/'synced')
 elif method == 'validateaddress':
     result = dict(isvalid=True, scriptPubKey=cfg['addresses'][args[0]])
 elif method == 'listunspent':
@@ -189,6 +190,27 @@ class Payout(unittest.TestCase):
     def test_unsynced(self):
         self.cfg['headers'] = 2
         self.refused()
+
+    def test_initial_download(self):
+        self.cfg['ibd'] = True
+        self.assertEqual(self.payout().returncode, 75)
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(self.journal.exists())
+
+    def test_driver_retries_sync(self):
+        (self.root/'sync').touch()
+        self.assertTrue(self.driver())
+        self.assertEqual(self.calls.count(['getblockchaininfo']), 2)
+        self.assertEqual(self.broadcasts, 1)
+
+    def test_safe_reason(self):
+        for reason in ['mempool min fee not met', 'SYNTHETIC_ONLY']:
+            self.cfg['check'] = [{'txid':SPEND, 'allowed':False, 'reject-reason':reason}]
+            result = self.payout()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(reason if reason.startswith('mempool') else 'check node policy', result.stderr)
+            self.assertFalse(self.journal.exists())
+            self.assertEqual(self.broadcasts, 0)
 
     def test_preflight_then_retry(self):
         for reply in [[], [dict(txid=SPEND, allowed=False)], [dict(txid=FUND, allowed=True)]]:

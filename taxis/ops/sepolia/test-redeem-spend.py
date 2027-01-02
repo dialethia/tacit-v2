@@ -49,7 +49,9 @@ fixture() {
   esac
   case "$2" in
     listtransactions) cat "$RT/history" ;;
-    getaddressesbylabel) echo '{"fixture": {}}' ;;
+    getaddressesbylabel)
+      if [ -e "$RT/address_error" ]; then mv "$RT/address_error" "$RT/address_used"; return 1; fi
+      echo '{"fixture": {}}' ;;
     gettransaction)
       [ "$3 $4 $5" = "$SPEND false true" ] || exit 92
       if [ -e "$RT/first" ]; then
@@ -152,6 +154,13 @@ class Spend(unittest.TestCase):
         self.saved()
         (self.root / "first").touch()
         calls = self.run_driver(True)
+        self.assertEqual(calls.count("gettransaction"), 2)
+
+    def test_retry_address_lookup(self):
+        self.saved()
+        (self.root / "address_error").touch()
+        calls = self.run_driver(True)
+        self.assertEqual(calls.count("getaddressesbylabel"), 2)
         self.assertEqual(calls.count("gettransaction"), 2)
 
     def test_after_unload(self):

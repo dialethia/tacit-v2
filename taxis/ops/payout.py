@@ -82,8 +82,9 @@ def payout(a):
 
     info = rpc("getblockchaininfo")
     require(info["chain"] == a.chain, "wrong Bitcoin network")
-    require(info["initialblockdownload"] is False and info["blocks"] == info["headers"],
-            "Bitcoin node still syncing")
+    if info["initialblockdownload"] is not False or info["blocks"] != info["headers"]:
+        print("Bitcoin node still syncing, no broadcast attempted", file=sys.stderr)
+        sys.exit(75)
     lock, dest = script(a.lock), script(a.destination)
     require(re.fullmatch("5120[0-9a-f]{64}", lock) and lock != dest, "invalid lock or self payment")
     selected = {}
@@ -155,9 +156,15 @@ def payout(a):
     # A refusal here is safe to retry. After this point submission can still
     # race a policy change, so never clear the journal based on an RPC error.
     checks = rpc("testmempoolaccept", raw=json.dumps([raw]))
-    require(isinstance(checks, list) and len(checks) == 1
-            and checks[0]["txid"] == tid and checks[0]["allowed"] is True,
-            "node did not accept candidate, no broadcast attempted")
+    require(isinstance(checks, list) and len(checks) == 1 and checks[0]["txid"] == tid,
+            "invalid preflight, no broadcast attempted")
+    if checks[0]["allowed"] is not True:
+        # Expose known policy codes only. Never echo arbitrary RPC data.
+        reason = checks[0].get("reject-reason")
+        if reason not in ("min relay fee not met", "mempool min fee not met", "dust",
+                          "txn-mempool-conflict", "missing-inputs", "insufficient fee"):
+            reason = "check node policy and inputs"
+        sys.exit(f"preflight rejected ({reason}), no broadcast attempted")
     publish_intent(a.journal, dict(intent=intent, payment=payment))
     require(rpc("sendrawtransaction", raw=raw) == tid, "uncertain broadcast, reconcile journal")
     return tid

@@ -1,6 +1,6 @@
 """Build and check one explicit Bitcoin Core payout. Never log signed material."""
 import argparse
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 import json
 import os
 from pathlib import Path
@@ -80,7 +80,10 @@ def payout(a):
                 "invalid address for network")
         return result["scriptPubKey"]
 
-    require(rpc("getblockchaininfo")["chain"] == a.chain, "wrong Bitcoin network")
+    info = rpc("getblockchaininfo")
+    require(info["chain"] == a.chain, "wrong Bitcoin network")
+    require(info["initialblockdownload"] is False and info["blocks"] == info["headers"],
+            "Bitcoin node still syncing")
     lock, dest = script(a.lock), script(a.destination)
     require(re.fullmatch("5120[0-9a-f]{64}", lock) and lock != dest, "invalid lock or self payment")
     selected = {}
@@ -103,8 +106,16 @@ def payout(a):
                 "unexpected payout destination")
         net = sats(outputs[0]["value"])
         fee = total - net
-        require(type(size) is int and size > 0 and 0 < fee <= a.max_fee
-                and fee <= Decimal(a.rate) * size and net >= a.min_net, "payout outside limits")
+        weight = tx["weight"]
+        require(type(size) is int and type(weight) is int and weight > 0
+                and size == (weight + 3) // 4, "invalid transaction size")
+        # Core 30 budgets a 65-byte signature per tr() key path. A default
+        # signature uses 64. Round the total weight once, then the fee up.
+        budget = (weight + len(selected) + 3) // 4
+        limit = (Decimal(a.rate) * budget).to_integral_value(rounding=ROUND_CEILING)
+        require(0 < fee <= limit, "fee outside Core rate budget")
+        require(fee <= a.max_fee, "absolute fee cap exceeded")
+        require(net >= a.min_net, "net payout below minimum")
         return dict(txid=tx["txid"], net=net, fee=fee)
 
     if os.path.lexists(a.journal):
@@ -141,6 +152,12 @@ def payout(a):
     payment = verify(rpc("decoderawtransaction", raw=raw))
     tid = payment["txid"]
     require(candidate.get("txid", tid) == tid, "candidate ID mismatch")
+    # A refusal here is safe to retry. After this point submission can still
+    # race a policy change, so never clear the journal based on an RPC error.
+    checks = rpc("testmempoolaccept", raw=json.dumps([raw]))
+    require(isinstance(checks, list) and len(checks) == 1
+            and checks[0]["txid"] == tid and checks[0]["allowed"] is True,
+            "node did not accept candidate, no broadcast attempted")
     publish_intent(a.journal, dict(intent=intent, payment=payment))
     require(rpc("sendrawtransaction", raw=raw) == tid, "uncertain broadcast, reconcile journal")
     return tid

@@ -86,8 +86,8 @@ class Spend(unittest.TestCase):
         self.write("history", [])
         self.vin = [{"txid": FUND, "vout": 7}]
         self.reply = dict(txid=SPEND, confirmations=1, blockheight=42,
-                          decoded=dict(txid=SPEND, vin=self.vin, vsize=188,
-                                       vout=[dict(value=0.00009624, scriptPubKey=dict(address="fixture"))]))
+                          decoded=dict(txid=SPEND, vin=self.vin, vsize=99, weight=396,
+                                       vout=[dict(value=0.00009800, scriptPubKey=dict(address="fixture"))]))
         # Compute the gate ID independently of the driver's pay_id function.
         data = bytes.fromhex(FUND)[::-1] + (7).to_bytes(32, "big")
         payment = subprocess.check_output(["cast", "keccak", "0x" + data.hex()], text=True).strip()

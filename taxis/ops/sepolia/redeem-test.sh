@@ -749,7 +749,7 @@ check_spend() {
   [[ "$txid" =~ ^[0-9a-f]{64}$ && "$funding" =~ ^[0-9a-f]{64}$ && "$payment" =~ ^0x[0-9a-f]{64}$ ]] || return 1
   reply=$($BITCOIN_CLI -rpcwallet="$wallet" gettransaction "$txid" false true) || return 2
   local dest
-  dest=$(payout_address) && [ -n "$dest" ] || return 1
+  dest=$(payout_address) && [ -n "$dest" ] || return 2
   fields=$(python3 -I -c '
 import json, sys
 from decimal import Decimal
@@ -773,7 +773,12 @@ if type(amount) not in (Decimal, int) or type(size) is not int or size <= 0:
     sys.exit("invalid amount or size")
 net = amount * 100000000
 fee = int(sys.argv[4]) - net
-if net != int(net) or net <= 0 or not 0 < fee <= min(2 * size, int(sys.argv[5])):
+weight = decoded["weight"]
+if type(weight) is not int or weight <= 0 or size != (weight + 3) // 4:
+    sys.exit("invalid payout weight")
+# Same single tr() input allowance as payout.py.
+budget = (weight + 1 + 3) // 4
+if net != int(net) or net <= 0 or not 0 < fee <= min(2 * budget, int(sys.argv[5])):
     sys.exit("payout outside rehearsal limits")
 outputs = [i["vout"] for i in decoded["vin"] if i["txid"] == sys.argv[2]]
 if not outputs or any(type(n) is not int or not 0 <= n < 2**32 for n in outputs):

@@ -29,15 +29,16 @@ if args[0] == wallet:
     assert args[0] in ('sendall','listunspent','gettransaction')
 elif args[0] == '-stdin':
     args.pop(0)
-    assert args[0] in ('decoderawtransaction','sendrawtransaction')
-    assert sys.stdin.read() == 'deadbeef\n'
+    assert args[0] in ('decoderawtransaction','testmempoolaccept','sendrawtransaction')
+    payload = sys.stdin.read().strip()
+    assert payload == ('["deadbeef"]' if args[0] == 'testmempoolaccept' else 'deadbeef')
 else:
     assert args[0] in ('getblockchaininfo','validateaddress','gettxout')
 method = args.pop(0)
 if cfg.get('fail') == method:
     sys.exit('SYNTHETIC_ONLY')
 if method == 'getblockchaininfo':
-    result = dict(chain=cfg['chain'])
+    result = dict(chain=cfg['chain'], initialblockdownload=False, blocks=1, headers=cfg.get('headers',1))
 elif method == 'validateaddress':
     result = dict(isvalid=True, scriptPubKey=cfg['addresses'][args[0]])
 elif method == 'listunspent':
@@ -53,6 +54,9 @@ elif method == 'sendall':
     sys.exit()
 elif method == 'decoderawtransaction':
     result = cfg['tx']
+elif method == 'testmempoolaccept':
+    assert not (root/'state/payout.json').exists() or cfg.get('race')
+    result = cfg.get('check', [dict(txid=cfg['tx']['txid'], allowed=True)])
 elif method == 'sendrawtransaction':
     assert json.loads((root/'state/payout.json').read_text())['payment']['txid'] == cfg['tx']['txid']
     print(cfg['broadcast'])
@@ -129,19 +133,19 @@ class Payout(unittest.TestCase):
         self.assertTrue(self.driver())
         self.assertEqual(self.broadcasts, 1)
         self.assertEqual((self.fx.state/'SPEND_TXID').read_text().strip(), SPEND)
-        self.assertEqual(json.loads(self.journal.read_text())['payment'], dict(txid=SPEND, net=9624, fee=376))
+        self.assertEqual(json.loads(self.journal.read_text())['payment'], dict(txid=SPEND, net=9800, fee=200))
 
     def test_explicit_rate(self):
-        self.tx['vout'][0]['value'] = 0.00009342
-        self.assertEqual(self.payout(rate='3.5', cap='658', floor='9342').returncode, 0)
-        self.assertEqual(self.calls[-3][5], '3.5')
-        self.assertEqual(json.loads(self.journal.read_text())['payment']['fee'], 658)
+        self.tx['vout'][0]['value'] = 0.00009649
+        self.assertEqual(self.payout(rate='3.501', cap='351', floor='9649').returncode, 0)
+        self.assertEqual(self.calls[-4][5], '3.501')
+        self.assertEqual(json.loads(self.journal.read_text())['payment']['fee'], 351)
 
     def test_fee_refusal(self):
-        for rate in ['0','-1','NaN','invalid','1.001','1.999']:
+        for rate in ['0','-1','NaN','invalid','1.001','1.99']:
             self.refused(rate=rate)
-        self.refused(cap='375')
-        self.refused(floor='9625')
+        self.refused(cap='199')
+        self.refused(floor='9801')
 
     def test_mixed_wallet(self):
         self.cfg['rows'].append(dict(self.cfg['rows'][0], **OTHER))
@@ -155,7 +159,8 @@ class Payout(unittest.TestCase):
         self.cfg['coins'][OTHER['txid']+':1'] = self.cfg['coins'][FUND+':7']
         self.cfg['inputs'].append(OTHER)
         self.tx['vin'].append(OTHER)
-        self.tx['vout'][0]['value'] = 0.00019624
+        self.tx.update(weight=626, vsize=157)
+        self.tx['vout'][0]['value'] = 0.00019686
         self.assertEqual(self.payout('--extra', OTHER['txid']+':1:10000').returncode, 0)
         self.assertEqual(self.broadcasts, 1)
 
@@ -165,6 +170,33 @@ class Payout(unittest.TestCase):
     def test_wrong_coin_only(self):
         self.cfg['rows'][0].update(OTHER)
         self.refused()
+
+    def test_three_inputs_round_weight_once(self):
+        args = []
+        for n in (1, 2):
+            extra = dict(OTHER, vout=n)
+            self.cfg['rows'].append(dict(self.cfg['rows'][0], **extra))
+            self.cfg['coins'][extra['txid']+':'+str(n)] = self.cfg['coins'][FUND+':7']
+            self.cfg['inputs'].append(extra)
+            self.tx['vin'].append(extra)
+            args.extend(['--extra', extra['txid']+':'+str(n)+':10000'])
+        self.tx.update(weight=856, vsize=214)
+        self.tx['vout'][0]['value'] = 0.00029569
+        self.refused(*args)
+        self.tx['vout'][0]['value'] = 0.00029570
+        self.assertEqual(self.payout(*args).returncode, 0)
+
+    def test_unsynced(self):
+        self.cfg['headers'] = 2
+        self.refused()
+
+    def test_preflight_then_retry(self):
+        for reply in [[], [dict(txid=SPEND, allowed=False)], [dict(txid=FUND, allowed=True)]]:
+            self.cfg['check'] = reply
+            self.refused()
+        del self.cfg['check']
+        self.assertEqual(self.payout().returncode, 0)
+        self.assertEqual(self.broadcasts, 1)
 
     def test_wrong_network(self):
         self.cfg['chain'] = 'main'
@@ -205,7 +237,7 @@ class Payout(unittest.TestCase):
         self.refused()
 
     def test_short_payout(self):
-        self.tx['vout'][0]['value'] = 0.00009623
+        self.tx['vout'][0]['value'] = 0.00009799
         self.refused()
 
     def test_invalid_id(self):
@@ -227,6 +259,7 @@ class Payout(unittest.TestCase):
 
     def test_two_writers_broadcast_once(self):
         from concurrent.futures import ThreadPoolExecutor
+        self.cfg['race'] = True
         self.fx.write("core.json", self.cfg)
         args = [self.helper, WALLET, "fixture", "--chain", "signet", "--lock", "mock",
                 "--funding", FUND+":7:10000", "--journal", self.journal,
@@ -255,7 +288,7 @@ class Payout(unittest.TestCase):
 
     def test_saved_short_payout(self):
         self.fx.saved()
-        self.tx['vout'][0]['value'] = 0.00009623
+        self.tx['vout'][0]['value'] = 0.00009799
         self.assertFalse(self.driver())
         self.assertEqual(self.broadcasts, 0)
 

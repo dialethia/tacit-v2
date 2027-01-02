@@ -356,19 +356,25 @@ querying Ethereum. Verify the destination separately. Running the following **br
 ```
 
 Use a private, existing durable directory and one stable journal per payout, including retries. Use
-one writer. The fee rate defaults to 2 sat/vB and also caps the actual rate. Rounding or a larger
-size estimate may cause refusal. Set both absolute limits in integer sats. Only the confirmed
+one writer. The fee rate defaults to 2 sat/vB and caps the Core estimate. Allow up to one extra
+weight unit per Taproot input, then round the virtual size and fee upward. For example a 99 vB
+signed payout can cost 200 sats at 2 sat/vB. Set both absolute limits in integer sats. Only the confirmed
 funding output is selected by default. To include another confirmed coin at the same lock, check
 its provenance and explicitly repeat `--extra TXID:VOUT:SATS` for each additional coin. Recalculate
 the minimum for the combined amount. Keep the wallet until all remaining outputs are accounted for.
 
 The helper signs without broadcasting, verifies the selected inputs and single destination, then
-records the intent and txid before submitting. The journal contains no signed bytes. A txid does
+checks local mempool acceptance before recording the intent and txid and submitting. The journal contains no signed bytes. A txid does
 not establish confirmation. After interruption, repeat with identical arguments and journal.
 An existing journal only permits lookup. If the wallet cannot confirm the candidate is known,
 stop and reconcile its txid and all selected outpoints with the node, including mempool and
 conflicting spends. A crash before submission can also leave a journal. Never erase it to retry
-or use another path to bypass it. Run the offline checks with `python3 -B taxis/ops/test-payout.py`
+or use another path to bypass it. A failed preflight without a journal permits a corrected retry.
+After a definite rejection or verified pre-send crash, stop all writers. Verify with a synced node
+that every input remains confirmed and unspent including mempool effects, the candidate is absent
+from wallet, chain and mempool, and no copy can still be submitted. Unspent status alone is
+insufficient. Only after resolving all uncertainty, archive the journal securely and deliberately
+start a replacement with the same outpoints and reviewed limits. Otherwise keep the journal in place. Run the offline checks with `python3 -B taxis/ops/test-payout.py`
 from the repository root with Bash and Foundry cast on PATH.
 
 - `<secret file>` holds the 32 bytes the key is made of. `redeem-commit.sh` makes it (mode 600) and never prints it.

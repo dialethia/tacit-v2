@@ -3,7 +3,12 @@
 Run python3 -B taxis/ops/test-payout.py -v with Bash and Foundry cast.
 Tests named test_gap_* document current behavior, not desired safety.
 Pass --strict to replace each gap observation with a proposed safety assertion.
-A red strict run is intentional until the corresponding behavior changes.
+Strict checks are policy proposals, not acceptance tests for a future fix.
+They may still fail after a valid change. The mock has no listunspent or coin
+ownership validation, and the unrelated-history proposal assumes a stop.
+Mixed funds need a policy decision: additional coins at the lock address may
+be legitimate. Upstream tests allow multiple inputs and some fixtures omit
+outputs or history addresses. Revisit these fixtures alongside any production fix.
 """
 import json
 import os
@@ -42,9 +47,18 @@ if args[:3] != ['-rpcwallet=rt-lock-12345678', '-named', 'sendall']:
     record(unexpected=True)
     sys.exit(90)
 opts = dict(a.split('=', 1) for a in args[3:])
+if len(opts) != len(args)-3 or set(opts) - {'recipients','fee_rate','inputs','options'}:
+    record(unexpected=True)
+    sys.exit(91)
 options = json.loads(opts.get('options','{}'))
+if set(options) - {'inputs'} or ('inputs' in options and 'inputs' in opts):
+    record(unexpected=True)
+    sys.exit(92)
 selected = json.loads(opts['inputs']) if 'inputs' in opts else options.get('inputs',cfg['coins'])
 record(selected=selected, recipients=json.loads(opts['recipients']), rate=opts['fee_rate'])
+if cfg.get('refuse_once') and not (root/'refused').exists():
+    (root/'refused').touch()
+    sys.exit('mock rejection before broadcast')
 if cfg.get('reject_fee'):
     sys.exit(1)
 if cfg.get('lost'):
@@ -161,6 +175,9 @@ class Payout(unittest.TestCase):
     def test_confirmed_through_real_helper(self):
         self.assertTrue(self.driver())
         self.assertEqual(len(self.sends),1)
+        self.assertEqual(self.sends[0]['recipients'],['fixture'])
+        self.assertEqual(self.sends[0]['rate'],'2')
+        self.assertEqual(self.sends[0]['selected'],[LOCK])
         self.assertEqual((self.fx.state/'SPEND_TXID').read_text().strip(),SPEND)
         self.assertIn('gettransaction',(self.root/'calls').read_text())
 
@@ -191,6 +208,36 @@ class Payout(unittest.TestCase):
         self.assertEqual(saved.exists(),not STRICT)
         if not STRICT:
             self.assertEqual(saved.read_text().strip(),SPEND)
+
+    def test_gap_extra_recipient(self):
+        self.fx.saved()
+        outputs = self.fx.reply['decoded']['vout']
+        outputs[0]['value'] = 0.00008624
+        outputs.append(dict(value=0.00001000,scriptPubKey=dict(address='other')))
+        self.assertEqual(self.driver(),not STRICT)
+        self.assertEqual(self.sends,[])
+
+    def test_retry_after_explicit_refusal(self):
+        self.cfg['refuse_once'] = True
+        self.assertTrue(self.driver())
+        self.assertTrue((self.root/'refused').exists())
+        self.assertEqual(len(self.sends),2)
+        for send in self.sends:
+            self.assertEqual(send['recipients'],['fixture'])
+            self.assertEqual(send['rate'],'2')
+            self.assertEqual(send['selected'],[LOCK])
+
+    def test_gap_malformed_driver_reply(self):
+        self.cfg['reply'] = '{"complete":true,"txid":"ab"}'
+        self.assertFalse(self.driver())
+        self.assertFalse((self.fx.state/'SPEND_TXID').exists())
+        self.assertEqual(len(self.sends),1 if STRICT else 3)
+
+    def test_gap_incomplete_driver_reply(self):
+        self.cfg['reply'] = '{"complete":false,"psbt":"SYNTHETIC_ONLY"}'
+        self.assertFalse(self.driver())
+        self.assertFalse((self.fx.state/'SPEND_TXID').exists())
+        self.assertEqual(len(self.sends),1 if STRICT else 3)
 
     def test_lost_reply_visible_history(self):
         self.cfg['lost'] = 'visible'

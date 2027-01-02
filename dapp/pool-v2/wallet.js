@@ -679,6 +679,12 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
   const mine = (inner) => { scanner.widen(stored()); return scanner.window.has(inner); };
 
   let busy = false, refreshing = false, prompt = null;
+  function requireDepositScan() {
+    if (reading) throw new Error(busy || refreshing ? 'Wallet busy. Please retry.' : 'Scan the pool again before reserving a deposit number.');
+    readFirst();
+  }
+  // Validate and convert inputs synchronously, then serialize the actual spend.
+  const guardedSpend = guard('spend', spend);
   const api = {
     shieldHistory,
     address: keys.address,
@@ -705,8 +711,7 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     /** The call that shields `units` of `asset` into a note of this wallet; reserves its deposit number. */
     shieldCall(asset, units, unitWei) {
       noBtcIn(asset);
-      if (reading) throw new Error('Wallet busy. Please retry.');
-      readFirst();
+      requireDepositScan();
       const k = this.nextDeposit();
       hand(k + 1);
       const call = { to: pool, data: shieldCall(asset, units, keys.depositInner(k)), value: BigInt(asset) === ASSET.ETH ? BigInt(units) * BigInt(unitWei) : 0n };
@@ -720,13 +725,12 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     releaseDeposit(k) { if (stored() === k + 1 && scanner.nextDeposit <= k) hand(k); },
     /** The inner for a deposit made by someone else for this wallet (a box intent, the adapter, an escrow side); reserves its number. */
     reserveInner() {
-      if (reading) throw new Error('Wallet busy. Please retry.');
-      readFirst();
+      requireDepositScan();
       const k = this.nextDeposit();
       hand(k + 1);
       return { inner: keys.depositInner(k), deposit: k };
     },
-    send: ({ to, asset, units, maxFee, self }) => spend({ asset, pay: [{ to: decodeAddress(to), v: BigInt(units) }], maxFee, self, payee: String(to).trim() }),
+    send: ({ to, asset, units, maxFee, self }) => guardedSpend({ asset, pay: [{ to: decodeAddress(to), v: BigInt(units) }], maxFee, self, payee: String(to).trim() }),
     /**
      * Whether the pool takes `asset` at `unitWei` wei a unit: true, or an error that says why not (a pool that does not list the asset, or
      * lists it at another unit, reverts the shield, and the person's wallet may send it all the same). One eth_call that names nothing of
@@ -758,7 +762,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       return { token, decimals: Number(decimals), unit };
     },
     withdraw: ({ recipient, asset, units, maxFee, self }) => {
-      return spend({ asset, exit: BigInt(units), recipient: String(recipient).trim(), maxFee, self });
+      if (!checkAddress(recipient)) throw new Error('Withdraw to an Ethereum address (check it: its capitals do not match its checksum)');
+      return guardedSpend({ asset, exit: BigInt(units), recipient: String(recipient).trim(), maxFee, self });
     },
     /**
      * Crosses `units` of `asset` out to Bitcoin through the bridge gate `gate`: Bitcoin mints a note of that many units to an x-only key.
@@ -878,9 +883,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     },
   };
   // Only a refresh may overlap a confirmation. Invalidate that quote even if the refresh fails.
-  for (const name of ['sync', 'rescan', 'send', 'withdraw', 'crossOut', 'redeemToBitcoin', 'exitTo']) {
-    const run = api[name];
-    api[name] = async (...args) => {
+  function guard(name, run) {
+    return async (...args) => {
       assertCurrent();
       const nested = busy && prompt && name === 'sync';
       if (refreshing || (busy && !nested)) throw new Error('Wallet busy. Please retry.');
@@ -896,12 +900,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       }
     };
   }
-  // Preserve synchronous address validation before entering the async operation.
-  const withdraw = api.withdraw;
-  api.withdraw = (options) => {
-    const { recipient } = options;
-    if (!checkAddress(recipient)) throw new Error('Withdraw to an Ethereum address (check it: its capitals do not match its checksum)');
-    return withdraw({ ...options, recipient });
-  };
+  for (const name of ['sync', 'rescan', 'crossOut', 'redeemToBitcoin', 'exitTo']) {
+    api[name] = guard(name, api[name]);
+  }
   return api;
 }

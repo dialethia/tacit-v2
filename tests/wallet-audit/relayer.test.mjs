@@ -578,6 +578,7 @@ await t('a rescan waits for a verified root and excludes overlapping writes', as
   unavailable = true;
   const before = w.notes(ETH);
   const scan = w.rescan();
+  assert.throws(() => w.shieldCall(ETH, 1n, 1n), /busy/);
   assert.throws(() => w.reserveInner(), /busy/);
   await assert.rejects(w.sync(), /busy/);
   await assert.rejects(scan, /verify the pool root/);
@@ -611,7 +612,7 @@ await t('expiry during apply keeps the previous scan and does not start a replay
     assert.deepEqual(w.notes(ETH), before);
     assert.equal(w.nextDeposit(), 3);
     assert.equal(w.block, 9n);
-    assert.throws(() => w.reserveInner(), /busy/);
+    assert.throws(() => w.reserveInner(), /Scan the pool again/);
   } finally {
     delete performance.now;
     Scanner.prototype.apply = apply;
@@ -637,6 +638,72 @@ await t('a pending note stays unavailable while the scan that spends it is saved
   await w.sync();
   assert.deepEqual(observed, [available]);
   assert.equal(w.balance(ETH), available);
+});
+
+await t('invalid payment inputs still throw before the asynchronous spend begins', async () => {
+  const w = open(ROOT, threeNotes(), {});
+  assert.throws(() => w.send({ to: w.short, asset: ETH, units: 1n }), /short address/);
+  assert.throws(() => w.withdraw({ recipient: '0x' + '31'.repeat(20), asset: ETH, units: 'bad' }), SyntaxError);
+  await w.sync();
+});
+
+await t('a rejected root and failed replays keep the first complete view until recovery', async () => {
+  const chain = threeNotes();
+  let fail = false, mismatch = false;
+  const w = open(ROOT, chain, {}, { rpc: async (method, params) => {
+    if (mismatch && method === 'eth_call') {
+      mismatch = false;
+      fail = true;
+      return '0x' + 'ff'.repeat(32);
+    }
+    if (fail && method === 'eth_blockNumber') throw Error('replay offline');
+    return chain.rpc(method, params);
+  } });
+  await w.sync();
+  const before = w.notes(ETH);
+  chain.shield(10n, 123n, keys.depositInner(3));
+  chain.head = 11n;
+  mismatch = true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(w.sync(), /replay offline/);
+    assert.deepEqual(w.notes(ETH), before);
+    assert.equal(w.nextDeposit(), 3);
+    assert.equal(w.block, 9n);
+    assert.throws(() => w.shieldCall(ETH, 1n, 1n), /Scan the pool again/);
+    assert.throws(() => w.reserveInner(), /Scan the pool again/);
+  }
+  fail = false;
+  await w.sync();
+  assert.equal(w.balance(ETH), 1123n);
+  assert.equal(w.reserveInner().deposit, 4);
+});
+
+await t('expiry during encryption or while opening storage prevents scan writes', async () => {
+  for (const stage of ['encrypt', 'open']) {
+    const scanStore = memStore(), subtle = crypto.subtle, encrypt = subtle.encrypt;
+    let expired = false, attempts = 0, writes = 0;
+    scanStore.set = async (key, bytes, guard) => {
+      attempts++;
+      if (stage === 'open') expired = true;
+      guard?.();
+      writes++;
+    };
+    const w = open(ROOT, threeNotes(), {}, {
+      scanStore, assertCurrent() { if (expired) throw Error('expired at save'); },
+    });
+    try {
+      subtle.encrypt = async (...args) => {
+        const result = await encrypt.apply(subtle, args);
+        if (stage === 'encrypt') expired = true;
+        return result;
+      };
+      await assert.rejects(w.sync(), /expired at save/);
+      assert.equal(attempts, stage === 'encrypt' ? 0 : 1);
+      assert.equal(writes, 0);
+    } finally {
+      delete subtle.encrypt;
+    }
+  }
 });
 
 done('relayer');

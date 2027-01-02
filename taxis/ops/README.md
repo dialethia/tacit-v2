@@ -329,6 +329,9 @@ the one you take (`lock-state.sh`, and its payment on Bitcoin).
 
 ## Redeemer
 
+From the repository root, run `python3 -B taxis/ops/test-redeem-commit.py` with Bash and Node.js
+to check preparation, send refusal and rehearsal restarts offline using a mock gate.
+
 Whoever owns a lock's NFT can burn it and take the coin on Bitcoin. If the NFT is in the vault, take it out first
 (`vault-withdraw.sh <nft id>`). The burn cannot be undone.
 

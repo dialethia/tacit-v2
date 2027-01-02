@@ -647,6 +647,10 @@ s_vault() {
   say "the asker holds the ERC-20: $(val ERC20_BALANCE)"
   once vault-unwrap p_units "$asker" -- as asker "$OPS/vault-unwrap.sh" "$SATS" || return 1
   once vault-withdraw p_owner "$asker" -- as asker "$OPS/vault-withdraw.sh" "$(val NFT)" || return 1
+  # Only a run that reached this point under the new driver can start without a file.
+  local seed
+  seed=$(val SEED) && [[ "$seed" =~ ^0x[0-9a-fA-F]{64}$ ]] || return 1
+  keep BURN_PREP_SEED "$seed" || return 1
 }
 p_burned() { [ "$(w "$GATE" "redeemKeyOf(bytes32)(bytes32)" "$(val SEED)")" != "$ZERO32" ]; }
 s_burn() {
@@ -655,7 +659,20 @@ s_burn() {
   [[ "$recorded" =~ ^0x[0-9a-fA-F]{64}$ ]] || return 1
   if [ "$recorded" = "$ZERO32" ]; then
     # Testnet only. Keep the first commitment across retries and driver restarts.
+    # A lagging node can still show the NFT after a burn by an older driver.
+    if have BURN_SEEN; then
+      echo "burn already seen locally but the gate returned zero; check the RPC"
+      return 1
+    fi
     if ! have BURN_KEY; then
+      if [ ! -f "$G/redeem.secret" ]; then
+        local seed
+        seed=$(val SEED) && [[ "$seed" =~ ^0x[0-9a-fA-F]{64}$ ]] || return 1
+        if ! have BURN_PREP_SEED || [ "$(val BURN_PREP_SEED)" != "$seed" ]; then
+          echo "cannot establish a fresh burn for this lock; check the original run and restore its recovery file"
+          return 1
+        fi
+      fi
       output=$(as asker "$OPS/redeem-commit.sh" "$(val NFT)" "$G/redeem.secret") || return 1
       prepared=$(awk '$1 == "key" {print $2}' <<<"$output")
       [[ "$prepared" =~ ^0x[0-9a-f]{64}$ ]] || return 1

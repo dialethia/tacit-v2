@@ -131,6 +131,11 @@ class Prepare(unittest.TestCase):
         self.env['SEED'] = '33'*32
         self.invoke('send',KEY)
 
+    def test_trailing_statement_byte_rejected_before_preparation(self):
+        self.env['STATEMENT'] = '0x'+STATEMENT.hex()+'00'
+        self.assertIn('invalid versioned gate statement', self.invoke())
+        self.assertFalse(self.secret.exists())
+
     def test_no_link_or_pipe(self):
         target = self.root/'target'
         self.secret.symlink_to(target)
@@ -141,6 +146,40 @@ class Prepare(unittest.TestCase):
         self.secret.unlink()
         os.mkfifo(self.secret)
         self.invoke('send',KEY)
+
+    def test_legacy_restart_with_stale_gate(self):
+        # The gate still reports zero and the mock NFT still exists.
+        for marker in [None, '0x'+'33'*32]:
+            if marker:
+                (self.root/'BURN_PREP_SEED').write_text(marker)
+            self.assertIn('cannot establish a fresh burn', self.invoke(driver=True))
+            self.assertFalse(self.secret.exists())
+            self.assertFalse((self.root/'BURN_KEY').exists())
+        (self.root/'BURN_PREP_SEED').unlink()
+        self.secret.write_text(SECRET)
+        (self.root/'BURN_SEEN').write_text('42')
+        self.assertIn('burn already seen', self.invoke(driver=True))
+        self.assertEqual(self.secret.read_text(), SECRET)
+
+    def test_fresh_vault_records_seed_before_preparation(self):
+        src = (OPS/'sepolia/redeem-test.sh').read_text()
+        body = src[src.index('s_vault() {'):src.index('p_burned() {')]
+        stubs = """
+addr() { echo owner; }
+once() { [ "$1" != vault-withdraw ] || [ "$WITHDRAW" = ok ]; }
+c() { echo token; }
+"""
+        for outcome in ['failed', 'ok']:
+            r = subprocess.run(['bash','-c', DRIVER + stubs + body + '\ns_vault'],
+                               cwd=self.root,env=dict(self.env,WITHDRAW=outcome,VAULT='vault',CLASS='1',SATS='1'),
+                               capture_output=True,text=True,timeout=8)
+            self.assertEqual(r.returncode == 0, outcome == 'ok', r.stderr)
+            self.assertEqual((self.root/'BURN_PREP_SEED').exists(), outcome == 'ok')
+        self.assertEqual((self.root/'BURN_PREP_SEED').read_text().strip(), '0x'+SEED)
+        (self.root/'pause').touch()
+        self.invoke(driver=True)
+        self.assertTrue(self.secret.is_file())
+        self.assertRegex((self.root/'BURN_KEY').read_text().strip(), r'^0x[0-9a-f]{64}$')
 
     def test_rehearsal_resume(self):
         self.secret.write_text(SECRET)

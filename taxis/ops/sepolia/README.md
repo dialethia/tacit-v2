@@ -289,6 +289,19 @@ Foundry's `cast` to exercise this step with simulated reads and sends.
 | `20-export`, `21-open` | `export`; `checker-fetch.sh` for both files, `open-prep.sh`, `taxis open` | |
 | `22-spend` | `signet-wallet.sh`, `spend-bitcoind.sh` back to the paying wallet | one confirmation of a spend of the shown output |
 
+Step 15 records the lock seed in `state/BURN_PREP_SEED` after vault withdrawal. Step 16 can create
+a recovery file only for that seed, before a burn key is saved. A zero gate reply can be stale.
+
+**Upgrading an older run after step 15:** preserve the original run directory. If the recovery file
+is missing, stop and check the burn history against independent, up-to-date nodes. If a burn may
+have been sent, restore the original `gate/redeem.secret` from backup. A replacement cannot open
+the original commitment. Never fabricate a marker or clear a step to force a retry. If you have
+confirmed that no burn was ever attempted, use the [manual preparation instructions](../README.md#redeemer)
+with the original NFT and the run’s `gate/redeem.secret` path before resuming.
+
+From the repository root, run `python3 -B taxis/ops/test-redeem-commit.py` with Bash and Node.js
+for the offline preparation and restart checks.
+
 If someone finalized while the driver was down, step 14 reads the issued NFT directly from the gate.
 It checks the lock receipt against the saved funding transaction, seed, output key, amount and class, and
 checks that the outpoint identifies that NFT. It restores a missing `PAYID` from the transaction and output

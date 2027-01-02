@@ -10,6 +10,7 @@ Mixed funds need a policy decision: additional coins at the lock address may
 be legitimate. Upstream tests allow multiple inputs and some fixtures omit
 outputs or history addresses. Revisit these fixtures alongside any production fix.
 """
+from decimal import Decimal
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,9 @@ OPS = Path(__file__).resolve().parent
 BASE = runpy.run_path(str(OPS/'sepolia/test-redeem-spend.py'))
 FUND, SPEND, WALLET = (BASE[k] for k in ('FUND', 'SPEND', 'WALLET'))
 LOCK = dict(txid=FUND, vout=7)
+# Synthetic single-input example. Size is given, not estimated by Bitcoin Core.
+LOCK_SATS = 10_000
+VSIZE = 188
 OTHER = dict(txid='cd'*32, vout=1)
 STRICT = '--strict' in sys.argv
 
@@ -30,6 +34,7 @@ STRICT = '--strict' in sys.argv
 # Only model the selection boundary. No signing, coin eligibility or fee engine.
 CORE = r'''#!/usr/bin/env python3
 import json, os, sys
+from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from pathlib import Path
 root = Path(os.environ['RT'])
 args = sys.argv[1:]
@@ -46,8 +51,11 @@ if args == ['-rpcwallet=rt-lock-12345678', 'getbalance']:
 if args[:3] != ['-rpcwallet=rt-lock-12345678', '-named', 'sendall']:
     record(unexpected=True)
     sys.exit(90)
+if any('=' not in a for a in args[3:]):
+    record(unexpected=True)
+    sys.exit(91)
 opts = dict(a.split('=', 1) for a in args[3:])
-if len(opts) != len(args)-3 or set(opts) - {'recipients','fee_rate','inputs','options'}:
+if not {'recipients','fee_rate'} <= set(opts) or len(opts) != len(args)-3 or set(opts) - {'recipients','fee_rate','inputs','options'}:
     record(unexpected=True)
     sys.exit(91)
 options = json.loads(opts.get('options','{}'))
@@ -55,12 +63,21 @@ if set(options) - {'inputs'} or ('inputs' in options and 'inputs' in opts):
     record(unexpected=True)
     sys.exit(92)
 selected = json.loads(opts['inputs']) if 'inputs' in opts else options.get('inputs',cfg['coins'])
-record(selected=selected, recipients=json.loads(opts['recipients']), rate=opts['fee_rate'])
+# Fixture policy only: non-positive, non-finite and unaffordable rates fail.
+try:
+    rate = Decimal(opts['fee_rate'])
+    valid = rate.is_finite() and 0 < rate < cfg['input_sats']
+except InvalidOperation:
+    valid = False
+fee = int((rate * cfg['vsize']).to_integral_value(rounding=ROUND_CEILING)) if valid else None
+if fee is None or fee >= cfg['input_sats']:
+    record(rejected_rate=opts['fee_rate'])
+    sys.exit('mock fee refusal')
+record(selected=selected, recipients=json.loads(opts['recipients']), rate=opts['fee_rate'],
+       fee_sats=fee, output_sats=cfg['input_sats']-fee)
 if cfg.get('refuse_once') and not (root/'refused').exists():
     (root/'refused').touch()
     sys.exit('mock rejection before broadcast')
-if cfg.get('reject_fee'):
-    sys.exit(1)
 if cfg.get('lost'):
     if cfg['lost'] == 'visible':
         (root/'history').write_text(json.dumps([dict(category='send', txid=cfg['id'], address='fixture')]))
@@ -83,7 +100,7 @@ class Payout(unittest.TestCase):
             path.chmod(0o700)
         self.env = dict(RT=str(self.root), PATH=str(self.root)+os.pathsep+os.environ['PATH'],
                         HOME=str(self.root), SPEND=SPEND, PYTHONDONTWRITEBYTECODE='1')
-        self.cfg = dict(id=SPEND, coins=[LOCK], balance='0.00010000',
+        self.cfg = dict(id=SPEND, input_sats=LOCK_SATS, vsize=VSIZE, coins=[LOCK], balance='0.00010000',
                         reply=json.dumps(dict(complete=True,txid=SPEND)))
         self.fx.reply['decoded']['vout'] = [dict(value=0.00009624,scriptPubKey=dict(address='fixture'))]
         (self.root/'rpc').touch()
@@ -109,6 +126,22 @@ class Payout(unittest.TestCase):
         self.assertEqual((self.fx.state/'FAILED').exists(),result.returncode == 1)
         return result.returncode == 0
 
+    def output_sats(self):
+        # Parse the serialized reply with exact decimals, as a separate test oracle.
+        tx = json.loads((self.root/'reply').read_text(),parse_float=Decimal)
+        amounts = [v['value'] * 100_000_000 for v in tx['decoded']['vout']]
+        for amount in amounts:
+            self.assertEqual(amount,int(amount))
+        return [int(amount) for amount in amounts]
+
+    def test_bare_argument_is_recorded(self):
+        self.fx.write('core.json',self.cfg)
+        args = ['-rpcwallet='+WALLET,'-named','sendall','recipients=["fixture"]','fee_rate=2','bare']
+        r = subprocess.run([self.root/'fixture',*args],cwd=self.root,env=self.env,
+                           capture_output=True,text=True,timeout=5)
+        self.assertEqual(r.returncode,91)
+        self.assertEqual(json.loads((self.root/'rpc').read_text()),dict(args=args,unexpected=True))
+
     def test_default_send(self):
         r = self.payout()
         self.assertEqual(r.returncode,0,r.stderr)
@@ -122,20 +155,24 @@ class Payout(unittest.TestCase):
     def test_explicit_rate(self):
         self.assertEqual(self.payout('3.5').returncode,0)
         self.assertEqual([s['rate'] for s in self.sends],['3.5'])
+        self.assertEqual(self.sends[0]['fee_sats'],658)
+        self.assertEqual(self.sends[0]['output_sats'],9342)
 
     def test_fee_refusal(self):
-        self.cfg['reject_fee'] = True
-        result = self.payout('0')
-        self.assertNotEqual(result.returncode,0)
-        self.assertNotIn('txid ',result.stdout)
-        self.assertEqual([s['rate'] for s in self.sends],['0'])
+        for rate in ['0','-1','NaN','invalid','200']:
+            with self.subTest(rate=rate):
+                result = self.payout(rate)
+                self.assertNotEqual(result.returncode,0)
+                self.assertNotIn('txid ',result.stdout)
+                self.assertEqual(self.calls[-1].get('rejected_rate'),rate)
+                self.assertEqual(self.sends,[])
 
     def test_missing_destination(self):
         self.assertNotEqual(self.run_command(self.helper,WALLET).returncode,0)
         self.assertEqual(self.calls,[])
 
     def test_gap_mixed_wallet(self):
-        self.cfg.update(coins=[LOCK,OTHER],balance='0.00030000')
+        self.cfg.update(input_sats=30_000, coins=[LOCK,OTHER],balance='0.00030000')
         result = self.payout()
         if STRICT:
             self.assertTrue((result.returncode != 0 and not self.sends) or
@@ -178,6 +215,9 @@ class Payout(unittest.TestCase):
         self.assertEqual(self.sends[0]['recipients'],['fixture'])
         self.assertEqual(self.sends[0]['rate'],'2')
         self.assertEqual(self.sends[0]['selected'],[LOCK])
+        self.assertEqual(self.sends[0]['fee_sats'],376)
+        self.assertEqual(self.output_sats(),[9624])
+        self.assertEqual(self.output_sats(),[self.sends[0]['output_sats']])
         self.assertEqual((self.fx.state/'SPEND_TXID').read_text().strip(),SPEND)
         self.assertIn('gettransaction',(self.root/'calls').read_text())
 
@@ -215,6 +255,17 @@ class Payout(unittest.TestCase):
         outputs[0]['value'] = 0.00008624
         outputs.append(dict(value=0.00001000,scriptPubKey=dict(address='other')))
         self.assertEqual(self.driver(),not STRICT)
+        self.assertEqual(self.sends,[])
+
+        self.assertEqual(self.output_sats(),[8624,1000])
+        self.assertEqual(sum(self.output_sats()),LOCK_SATS-376)
+
+    def test_gap_short_payout(self):
+        self.fx.saved()
+        self.fx.reply['decoded']['vout'][0]['value'] = 0.00009623
+        self.assertEqual(self.driver(),not STRICT)
+        self.assertEqual(self.output_sats(),[9623])
+        self.assertEqual(LOCK_SATS-sum(self.output_sats()),2*VSIZE+1)
         self.assertEqual(self.sends,[])
 
     def test_retry_after_explicit_refusal(self):

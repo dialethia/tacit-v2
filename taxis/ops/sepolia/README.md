@@ -296,7 +296,13 @@ index. A restart past step 14 repeats this check, even after burn, because the l
 If the read fails or a saved identifier disagrees, inspect the RPC and run state before clearing `FAILED`.
 Preserve the saved identifiers and step markers. Recovery does not require another payment.
 
-Step 22 checks the decoded inputs from Bitcoin Core’s verbose `gettransaction` against the saved `TXID` and
+Step 22 uses only the receipt output, the paying wallet’s rehearsal address and signet.
+It caps the fee at 2 sat/vB and 500 sats total (override the latter with `PAYOUT_MAX_FEE`).
+Keep `state/payout.json` across restarts. See the payout recovery instructions in
+[the operations guide](../README.md). Legacy multi-input or multi-output spends need manual
+reconciliation. They can show a lock was spent without establishing the expected payout.
+
+Step 22 checks the destination, net amount and decoded inputs from Bitcoin Core’s verbose `gettransaction` against the saved `TXID` and
 `PAYID` reconciled at step 14. A wallet history entry alone cannot complete the run. If the lock wallet has
 already been unloaded, the paying wallet must be loaded and able to see the returned payment. A restart
 between `22-spend.done` and `DONE` rechecks the spend through that wallet without sending again. If the

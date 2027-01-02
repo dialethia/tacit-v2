@@ -616,6 +616,7 @@ print(int(out, 16))
   expected=$(c "$NFTC" "idOf(bytes32,uint32)(uint256)" "${raw:0:66}" "$vout") || return 1
   [ "${expected%% *}" = "$id" ] || { echo "receipt outpoint does not match NFT $id" >&2; return 1; }
   save_payment "$txid" "$vout" || return 1
+  RECEIPT_VOUT=$vout
   have NFT || keep NFT "$id"
 }
 
@@ -729,17 +730,30 @@ s_open() {
   keep KEY_FILE_OF_LOCK "${files[0]}.key"
   echo "the lock's key is in ${files[0]}.key (mode $(stat -c %a "${files[0]}.key"), $(wc -c < "${files[0]}.key") bytes; never printed)"
 }
+payout_address() {
+  local addresses
+  addresses=$( $(payer_cli) getaddressesbylabel rehearsal ) || return 1
+  python3 -I -c 'import json, re, sys
+a = json.load(sys.stdin)
+if not isinstance(a, dict) or len(a) != 1 or not re.fullmatch("[a-z0-9]+", next(iter(a))):
+    sys.exit("expected one rehearsal address")
+print(next(iter(a)))' <<<"$addresses"
+}
+
 # A wallet send is only a candidate. Match its inputs against the payment shown in
 # step 13, including the output index. Use one verbose reply for both facts.
 # Return 2 for a missing RPC reply or a transaction still waiting for a block.
 check_spend() {
   local wallet=$1 txid funding payment reply fields conf height vout id
-  txid=$(val SPEND_TXID) && funding=$(val TXID) && payment=$(val PAYID) || return 1
+  txid=${2:-$(val SPEND_TXID)} && funding=$(val TXID) && payment=$(val PAYID) || return 1
   [[ "$txid" =~ ^[0-9a-f]{64}$ && "$funding" =~ ^[0-9a-f]{64}$ && "$payment" =~ ^0x[0-9a-f]{64}$ ]] || return 1
   reply=$($BITCOIN_CLI -rpcwallet="$wallet" gettransaction "$txid" false true) || return 2
+  local dest
+  dest=$(payout_address) && [ -n "$dest" ] || return 1
   fields=$(python3 -I -c '
 import json, sys
-tx = json.load(sys.stdin)
+from decimal import Decimal
+tx = json.load(sys.stdin, parse_float=Decimal)
 decoded = tx["decoded"]
 if tx["txid"] != sys.argv[1] or decoded["txid"] != sys.argv[1]:
     sys.exit("unexpected spend transaction")
@@ -747,13 +761,25 @@ conf = tx["confirmations"]
 height = tx.get("blockheight", 0)
 if type(conf) is not int or conf < 0 or type(height) is not int or (conf and height <= 0):
     sys.exit("conflicted spend or invalid confirmation data")
-if not isinstance(decoded["vin"], list):
-    sys.exit("invalid spend inputs")
+# Multiple inputs can establish consumption but cannot establish this payout.
+if not isinstance(decoded["vin"], list) or len(decoded["vin"]) != 1:
+    sys.exit("manual reconciliation required for a nonstandard spend")
+out = decoded["vout"]
+if not isinstance(out, list) or len(out) != 1 or out[0]["scriptPubKey"]["address"] != sys.argv[3]:
+    sys.exit("unexpected payout destination")
+amount = out[0]["value"]
+size = decoded["vsize"]
+if type(amount) not in (Decimal, int) or type(size) is not int or size <= 0:
+    sys.exit("invalid amount or size")
+net = amount * 100000000
+fee = int(sys.argv[4]) - net
+if net != int(net) or net <= 0 or not 0 < fee <= min(2 * size, int(sys.argv[5])):
+    sys.exit("payout outside rehearsal limits")
 outputs = [i["vout"] for i in decoded["vin"] if i["txid"] == sys.argv[2]]
 if not outputs or any(type(n) is not int or not 0 <= n < 2**32 for n in outputs):
     sys.exit("spend does not reference the funding transaction")
 print(conf, height, *outputs)
-' "$txid" "$funding" <<<"$reply") || return 1
+' "$txid" "$funding" "$dest" "$SATS" "$PAYOUT_LIMIT" <<<"$reply") || return 1
   # The parser emits decimal integers only.
   set -- $fields
   conf=$1; height=$2; shift 2
@@ -780,6 +806,10 @@ wait_spend() {
   return 1
 }
 
+# Signet rehearsal only. A single taproot payout has a bounded size.
+PAYOUT_LIMIT=${PAYOUT_MAX_FEE:-500}
+[[ "$PAYOUT_LIMIT" =~ ^[1-9][0-9]{0,7}$ ]] || fail "invalid rehearsal fee cap"
+
 s_spend() {
   local wallet cli out got dest txid since loaded
   cli=$BITCOIN_CLI; wallet=rt-lock-$(val SEED | cut -c3-10)
@@ -803,17 +833,27 @@ print(int(sys.argv[1] in wallets))' "$wallet" <<<"$loaded") || return 1
   [ "$got" = "$(val LOCK_ADDRESS)" ] || { echo "the wallet made from the opened key has the address $got, and the lock's is $(val LOCK_ADDRESS)"; return 1; }
   say "the opened key's taproot address is the lock's address: $got"
   if ! have SPEND_TXID; then
-    txid=$(sent_to "$cli -rpcwallet=$wallet") || return 1
-    if [ -z "$txid" ]; then
-      dest=$(payer_address); [ -n "$dest" ] || return 1
-      out=$(BITCOIN_CLI="$cli" "$OPS/spend-bitcoind.sh" "$wallet" "$dest" 2 2>&1) || { echo "$out"; return 1; }
-      echo "$out"; txid=$(awk '/^txid/{print $2}' <<<"$out")
+    reconcile_issue "$(val NFT)" || return 1
+    dest=$(payout_address) && [ -n "$dest" ] || return 1
+    txid=
+    if ! have payout.json; then
+      txid=$(sent_to "$cli -rpcwallet=$wallet") || return 1
     fi
-    [[ "$txid" =~ ^[0-9a-f]{64}$ ]] || return 1
+    if [ -n "$txid" ]; then
+      # Legacy history is only a hint. Never persist an unrelated candidate.
+      check_spend "$wallet" "$txid" || return 1
+    else
+      out=$(BITCOIN_CLI="$cli" "$OPS/spend-bitcoind.sh" "$wallet" "$dest" --chain signet \
+        --lock "$got" --funding "$(val TXID):$RECEIPT_VOUT:$SATS" --rate 2 \
+        --max-fee "$PAYOUT_LIMIT" --min-net "$((SATS - PAYOUT_LIMIT))" --journal "$S/payout.json") ||
+        fail "payout stopped, reconcile payout.json and the funding output before resuming"
+      [[ "$out" =~ ^txid\ ([0-9a-f]{64})$ ]] || fail "invalid payout result"
+      txid=${BASH_REMATCH[1]}
+    fi
     keep SPEND_TXID "$txid" || fail "could not save spend $txid; reconcile wallet history before restarting"
   fi
   wait_spend "$wallet" || return 1
-  $cli unloadwallet "$wallet" > /dev/null 2>&1 && echo "wallet $wallet unloaded (its folder holds the spent lock's key: delete it)"
+  $cli unloadwallet "$wallet" > /dev/null 2>&1 && echo "wallet $wallet unloaded (retain the wallet for any remaining lock outputs)"
 }
 
 # ---- the run

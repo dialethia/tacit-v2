@@ -341,7 +341,35 @@ Whoever owns a lock's NFT can burn it and take the coin on Bitcoin. If the NFT i
 | 5. Fetch every maker's files | `checker-fetch.sh <seed> <slot> <dir>` for each slot | 31.5 GB of disk a maker | the three files |
 | 6. Write each share's record | `open-prep.sh <seed> <slot> <dir>/checked.bin <dir>/share.lock` | (reads only) | `<dir>/share.lock.share`, refused if the share is not the slot's |
 | 7. Open | `taxis open --output-key <outputKeyOf(seed)> --vk-bin $TAXIS_VK_BIN <export> <proof> <dir0>/share.lock <dir1>/share.lock ...` | every maker's file | `<dir0>/share.lock.key`: the lock's private key (mode 600) |
-| 8. Spend | import `tr(<that key>)` into a Bitcoin wallet, then `spend-bitcoind.sh <wallet> <destination>` | `BITCOIN_CLI` | the txid |
+| 8. Spend | import `tr(<that key>)` into a Bitcoin wallet, then use `spend-bitcoind.sh` with the receipt and limits below | `BITCOIN_CLI` | the txid |
+
+For step 8 use Python 3 and a trusted, synced Bitcoin Core node with wallet support and
+`sendall` (Core 30 RPC interface). The old wallet-wide sweep is disabled. Independently check the
+network, lock address, funding txid in Bitcoin display order, output index and amount against the
+withdrawn NFT record. The standalone helper checks those supplied values against Core, without
+querying Ethereum. Verify the destination separately. Running the following **broadcasts** if checks pass.
+
+```sh
+./spend-bitcoind.sh "$wallet" "$destination" --chain main --lock "$lock_address" \
+  --funding "$txid:$vout:$sats" --rate "$sat_per_vbyte" --max-fee "$fee_cap_sats" \
+  --min-net "$minimum_received_sats" --journal "$private_dir/$txid-$vout.json"
+```
+
+Use a private, existing durable directory and one stable journal per payout, including retries. Use
+one writer. The fee rate defaults to 2 sat/vB and also caps the actual rate. Rounding or a larger
+size estimate may cause refusal. Set both absolute limits in integer sats. Only the confirmed
+funding output is selected by default. To include another confirmed coin at the same lock, check
+its provenance and explicitly repeat `--extra TXID:VOUT:SATS` for each additional coin. Recalculate
+the minimum for the combined amount. Keep the wallet until all remaining outputs are accounted for.
+
+The helper signs without broadcasting, verifies the selected inputs and single destination, then
+records the intent and txid before submitting. The journal contains no signed bytes. A txid does
+not establish confirmation. After interruption, repeat with identical arguments and journal.
+An existing journal only permits lookup. If the wallet cannot confirm the candidate is known,
+stop and reconcile its txid and all selected outpoints with the node, including mempool and
+conflicting spends. A crash before submission can also leave a journal. Never erase it to retry
+or use another path to bypass it. Run the offline checks with `python3 -B taxis/ops/test-payout.py`
+from the repository root with Bash and Foundry cast on PATH.
 
 - `<secret file>` holds the 32 bytes the key is made of. `redeem-commit.sh` makes it (mode 600) and never prints it.
   **Back it up before you send**: after the burn, only its holder can make the proof that opens the lock.

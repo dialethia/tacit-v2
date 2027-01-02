@@ -49,7 +49,7 @@ fixture() {
   esac
   case "$2" in
     listtransactions) cat "$RT/history" ;;
-    getaddressesbylabel) echo '"fixture": {' ;;
+    getaddressesbylabel) echo '{"fixture": {}}' ;;
     gettransaction)
       [ "$3 $4 $5" = "$SPEND false true" ] || exit 92
       if [ -e "$RT/first" ]; then
@@ -86,7 +86,8 @@ class Spend(unittest.TestCase):
         self.write("history", [])
         self.vin = [{"txid": FUND, "vout": 7}]
         self.reply = dict(txid=SPEND, confirmations=1, blockheight=42,
-                          decoded=dict(txid=SPEND, vin=self.vin))
+                          decoded=dict(txid=SPEND, vin=self.vin, vsize=188,
+                                       vout=[dict(value=0.00009624, scriptPubKey=dict(address="fixture"))]))
         # Compute the gate ID independently of the driver's pay_id function.
         data = bytes.fromhex(FUND)[::-1] + (7).to_bytes(32, "big")
         payment = subprocess.check_output(["cast", "keccak", "0x" + data.hex()], text=True).strip()
@@ -142,9 +143,13 @@ class Spend(unittest.TestCase):
         self.vin[0]["txid"] = "cd" * 32
         self.run_driver(False)
 
-    def test_saved_multiple_inputs_and_transient_rpc_error(self):
+    def test_saved_multiple_inputs_need_manual_reconciliation(self):
         self.saved()
         self.vin.insert(0, dict(txid=FUND, vout=0))
+        self.run_driver(False)
+
+    def test_saved_transient_rpc_error(self):
+        self.saved()
         (self.root / "first").touch()
         calls = self.run_driver(True)
         self.assertEqual(calls.count("gettransaction"), 2)
@@ -159,7 +164,8 @@ class Spend(unittest.TestCase):
     def test_after_step_marker(self):
         self.saved(marker=True)
         calls = self.run_driver(True)
-        self.assertEqual(calls.splitlines(), [f"-rpcwallet=payer gettransaction {SPEND} false true"])
+        self.assertEqual(calls.splitlines(), [f"-rpcwallet=payer gettransaction {SPEND} false true",
+                                             "-rpcwallet=payer getaddressesbylabel rehearsal"])
 
     def test_marker_without_id(self):
         (self.state / "22-spend.done").touch()

@@ -197,14 +197,18 @@ export class Scanner {
     if (head <= this.block) return this;
     const logs = await readLogs(rpc, pool, this.settled + 1n, head, this.logStep, budget);
     if (!this.follows(logs)) throw diverged(`the logs after block ${this.settled} do not follow the tree (${this.tree.next} leaves)`);
-    try {
-      for (const e of logs) {
-        this.apply(e);
-        if (budget?.due()) await budget.pause();
+    for (const e of logs) {
+      try { this.apply(e); } catch (error) {
+        this.broken = true;
+        throw Object.assign(error, { diverged: true });
       }
-    } catch (e) {
-      this.broken = true;
-      throw Object.assign(e, { diverged: true });
+      // Cancellation interrupts the batch but is not evidence of a reorg.
+      if (budget?.due()) {
+        try { await budget.pause(); } catch (error) {
+          this.broken = true;
+          throw error;
+        }
+      }
     }
     if (logs.upTo > this.block) this.block = logs.upTo;
     this.settle(logs, head);

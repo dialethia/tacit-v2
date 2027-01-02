@@ -6,7 +6,7 @@
 // whatever its fee (wallet.js `tied`): the two spends name one nullifier, and the pool takes one of them.
 //   node tests/wallet-audit/relayer.test.mjs
 import assert from 'node:assert/strict';
-import { REORG_DEPTH } from '../../dapp/pool-v2/scan.js';
+import { REORG_DEPTH, Scanner } from '../../dapp/pool-v2/scan.js';
 import { poolKeys } from '../../dapp/pool-v2/keys.js';
 import { createPoolV2Wallet, HELD_MS } from '../../dapp/pool-v2/wallet.js';
 import { decodeTxCall } from '../../dapp/pool-v2/abi.js';
@@ -586,6 +586,57 @@ await t('a rescan waits for a verified root and excludes overlapping writes', as
   unavailable = false;
   await w.rescan();
   assert.deepEqual(w.notes(ETH), before);
+});
+
+await t('expiry during apply keeps the previous scan and does not start a replay until a new sync', async () => {
+  const chain = threeNotes();
+  let expired = false, lateReads = 0;
+  const w = open(ROOT, chain, {}, {
+    assertCurrent() { if (expired) throw Error('expired during apply'); },
+    rpc: (...args) => { if (expired) lateReads++; return chain.rpc(...args); },
+  });
+  await w.sync();
+  const before = w.notes(ETH);
+  chain.shield(10n, 123n, keys.depositInner(3));
+  chain.head = 11n;
+  const apply = Scanner.prototype.apply, clock = performance.now.bind(performance);
+  try {
+    Scanner.prototype.apply = function (event) {
+      apply.call(this, event);
+      expired = true;
+    };
+    performance.now = () => clock() + (expired ? 1000 : 0);
+    await assert.rejects(w.sync(), /expired during apply/);
+    assert.equal(lateReads, 0);
+    assert.deepEqual(w.notes(ETH), before);
+    assert.equal(w.nextDeposit(), 3);
+    assert.equal(w.block, 9n);
+    assert.throws(() => w.reserveInner(), /busy/);
+  } finally {
+    delete performance.now;
+    Scanner.prototype.apply = apply;
+  }
+  expired = false;
+  await w.sync();
+  assert.equal(w.balance(ETH), 1123n);
+  assert.equal(w.nextDeposit(), 4);
+});
+
+await t('a pending note stays unavailable while the scan that spends it is saved', async () => {
+  const chain = threeNotes(), scanStore = memStore(), relay = relayOf(() => 10n, () => ({ state: 'queued' }));
+  const w = open(ROOT, chain, relay, { scanStore });
+  await w.withdraw({ recipient: '0x' + '31'.repeat(20), asset: ETH, units: 90n });
+  const available = w.balance(ETH);
+  chain.transact(10n, txs(relay)[0]);
+  chain.head = 11n;
+  const save = scanStore.set, observed = [];
+  scanStore.set = async (key, bytes) => {
+    if (key.startsWith('pool-v2-scan:')) observed.push(w.balance(ETH));
+    await save(key, bytes);
+  };
+  await w.sync();
+  assert.deepEqual(observed, [available]);
+  assert.equal(w.balance(ETH), available);
 });
 
 done('relayer');

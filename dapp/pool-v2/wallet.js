@@ -390,8 +390,13 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
     return reading ? reading.notes.filter(n => asset == null || n.asset === BigInt(asset)) : scanner.unspent(asset);
   }
   async function synced(rebuild = false, gap) {
-    reading = { notes: scanner.unspent(), block: scanner.block, nextDeposit: scanner.nextDeposit };
-    try { await readPool(rebuild, gap); } finally { reading = null; }
+    reading ??= { notes: scanner.unspent(), pending: new Set(pending), block: scanner.block, nextDeposit: scanner.nextDeposit };
+    try {
+      await readPool(rebuild, gap);
+    } finally {
+      // A cancelled apply must stay hidden until a full replay succeeds.
+      if (!scanner.broken) reading = null;
+    }
   }
   async function readPool(rebuild, gap) {
     assertCurrent();
@@ -421,9 +426,10 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
         ok = false;
       }
       if (ok) break;
+      candidate.broken = true; // Never expose a rejected scan if replay fails.
       if (attempt) throw new Error('This node\'s logs do not match the pool: nothing was spent. Try again in a minute.');
       candidate = fresh(candidate.gap);
-      if (!rebuild) scanner = candidate;
+      assertCurrent();
     }
     assertCurrent();
     scanner = candidate;
@@ -692,8 +698,8 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       await synced(true, gap);
       return this;
     },
-    balance: (asset) => visible(asset).filter((n) => !pending.has(n.nf)).reduce((a, n) => a + n.v, 0n),
-    notes: (asset) => visible(asset).map(({ asset: a, v, index, how, nf }) => ({ asset: a, v, index, how, pending: pending.has(nf) })),
+    balance: (asset) => visible(asset).filter((n) => !(reading?.pending ?? pending).has(n.nf)).reduce((a, n) => a + n.v, 0n),
+    notes: (asset) => visible(asset).map(({ asset: a, v, index, how, nf }) => ({ asset: a, v, index, how, pending: (reading?.pending ?? pending).has(nf) })),
     /** The deposit number the next shield takes: past every one a scan found and every one this browser handed out. */
     nextDeposit: () => Math.max(reading?.nextDeposit ?? scanner.nextDeposit, stored()),
     /** The call that shields `units` of `asset` into a note of this wallet; reserves its deposit number. */
@@ -752,7 +758,6 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       return { token, decimals: Number(decimals), unit };
     },
     withdraw: ({ recipient, asset, units, maxFee, self }) => {
-      if (!checkAddress(recipient)) throw new Error('Withdraw to an Ethereum address (check it: its capitals do not match its checksum)');
       return spend({ asset, exit: BigInt(units), recipient: String(recipient).trim(), maxFee, self });
     },
     /**
@@ -891,5 +896,12 @@ export function createPoolV2Wallet({ root, chainId, pool, deployBlock = 0n, rpc,
       }
     };
   }
+  // Preserve synchronous address validation before entering the async operation.
+  const withdraw = api.withdraw;
+  api.withdraw = (options) => {
+    const { recipient } = options;
+    if (!checkAddress(recipient)) throw new Error('Withdraw to an Ethereum address (check it: its capitals do not match its checksum)');
+    return withdraw({ ...options, recipient });
+  };
   return api;
 }

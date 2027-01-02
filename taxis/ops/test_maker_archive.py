@@ -103,6 +103,13 @@ class Archive(unittest.TestCase):
                         archive.verify(self.root, pin)
                     extra.rename(Path(tmp)/name)
 
+            # An incomplete resume can leave a full-length file with a hole.
+            with (slot/"share.lock").open("r+b") as restored:
+                restored.seek(524288)
+                restored.write(bytes(524288))
+            with self.assertRaisesRegex(ValueError, "slot 1 share.lock digest mismatch"):
+                archive.verify(self.root, pin)
+
     def test_checker_failure(self):
         self.fake.answer = lambda: "wrong"
         with self.assertRaises(ValueError):

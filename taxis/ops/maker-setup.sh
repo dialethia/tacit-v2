@@ -12,7 +12,14 @@ export DEBIAN_FRONTEND=noninteractive PATH=$HOME/.cargo/bin:/usr/local/go/bin:$H
 say() { echo "== $*"; }
 say "system packages"
 apt-get update -qq; apt-get install -y -qq build-essential clang libclang-dev protobuf-compiler pkg-config libssl-dev git curl xz-utils python3 procps
-command -v cast >/dev/null || { say "foundry"; curl -sSfL https://foundry.paradigm.xyz | bash; "$HOME/.foundry/bin/foundryup"; }
+# `cast`, the release these scripts read the answers of, in this folder only: one you have already is left alone
+cast=$tree/taxis/ops/bin/cast
+if ! "$cast" --version 2>/dev/null | grep -q "1\.5\.1"; then
+  say "cast 1.5.1"; mkdir -p "$(dirname "$cast")"; t=$(mktemp -d)
+  curl -sSfL --retry 5 -o "$t/foundry.tgz" https://github.com/foundry-rs/foundry/releases/download/v1.5.1/foundry_v1.5.1_linux_amd64.tar.gz
+  echo "73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88  $t/foundry.tgz" | sha256sum -c --quiet || { echo "the foundry download is not release 1.5.1" >&2; exit 1; }
+  tar xzf "$t/foundry.tgz" -C "$(dirname "$cast")" cast; rm -rf "$t"; "$cast" --version | head -n 1
+fi
 if ! command -v node >/dev/null || [ "$(node -p 'parseInt(process.versions.node)')" -lt 18 ]; then say "node"; curl -sSfL https://nodejs.org/dist/v22.11.0/node-v22.11.0-linux-x64.tar.xz | tar xJ -C /usr/local --strip-components=1; fi
 [ "${1:-}" != first ] || { say "enough for the maker's account"; exit 0; }
 command -v cargo >/dev/null || { say "rust"; curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; }

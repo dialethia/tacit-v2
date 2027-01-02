@@ -36,6 +36,7 @@
 set -euo pipefail
 W=${1:?the work folder}; cmd=${2:-run}
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[ ! -x "$here/bin/cast" ] || export PATH=$here/bin:$PATH   # the release maker-setup.sh fetched: another one may print its answers differently
 export ETH_RPC_URL=${ETH_RPC_URL:-https://ethereum-rpc.publicnode.com} GATE=${GATE:-0x7FD879902e2948A64a63D27d80f1102765ccE1c0}
 export TAXIS_VK_BIN=${TAXIS_VK_BIN:-$here/../../tools/bridge/ceremony/groth16_vk.bin}
 export CHECK_ELF=${CHECK_ELF:-/var/tmp/taxis-guests/out/taxis-filecheck}
@@ -49,9 +50,10 @@ export KEY_FILE=${KEY_FILE:-$W/maker.key}
 ZERO32=0x0000000000000000000000000000000000000000000000000000000000000000
 ZERO20=0x0000000000000000000000000000000000000000
 
-if [ ! -f "$KEY_FILE" ]; then
+if [ ! -s "$KEY_FILE" ]; then
   [ -z "$DRY" ] || { echo "no key at $KEY_FILE: a run makes one"; exit 1; }
-  (umask 077; cast wallet new | awk '/Private key/{print $3}' > "$KEY_FILE")
+  (umask 077; printf '0x%s\n' "$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" > "$KEY_FILE")
+  cast wallet address --private-key "$(cat "$KEY_FILE")" >/dev/null 2>&1 || { rm -f "$KEY_FILE"; echo "could not make a maker account: is \`cast\` installed?" >&2; exit 1; }
   echo "made a new maker account; its key stays in $KEY_FILE"
 fi
 

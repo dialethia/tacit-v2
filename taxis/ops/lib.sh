@@ -9,6 +9,7 @@ set -euo pipefail
 : "${ETH_RPC_URL:?set ETH_RPC_URL to the Ethereum node}"
 : "${GATE:?set GATE to the TaxisSeatGate address}"
 OPS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+[ ! -x "$OPS/bin/cast" ] || export PATH=$OPS/bin:$PATH   # the release these scripts were tested with (maker-setup.sh)
 
 call() { cast call --rpc-url "$ETH_RPC_URL" "$@"; }
 # the first word of an answer (cast prints a number as `1000 [1e3]`)

@@ -81,6 +81,43 @@ house's account names the house's maker the same way.
 | The maker agrees | `maker-serve.sh <holder>` | `KEY_FILE` of the maker | who the maker acts for |
 | The holder names it | `holder-enlist.sh <maker>` | `KEY_FILE` of the holder | the epoch it counts from (the next) |
 
+## Maker, in one command
+
+On a machine of your own (Ubuntu or Debian, as root), this does the whole section, and https://tacit.finance/prove/#txbtc
+walks through it:
+
+```
+curl -fsSL https://tacit.finance/make-txbtc.sh | bash -s -- <the account with the seat>
+```
+
+It fetches these tools at a pinned commit, prints the link the seat's wallet has to open, and keeps the maker running. By
+hand, the same is `maker-setup.sh` (installs and builds the tools and fetches the circuit files, each held to its sha256),
+then:
+
+```
+HOLDER=<the account with the seat> taxis/ops/maker-run.sh <work dir>
+```
+
+It makes the maker's key if there is none (`account` prints its address), agrees to act for the seat once it has gas and
+waits to be named (`join` does only that, and can run during the setup), registers one commitment,
+waits to be drawn, and then runs the steps of this README in order: make, prove, check its own share, publish, send,
+then fetch, check and vouch for every other slot, and claim the pay. Stop it at any time and start it again: it reads the
+chain and its files and goes on. `DRY_RUN=1` prints the next step and sends nothing; `doctor` checks the machine;
+`status` shows where a lock stands; `leave` gives up the unused commitments.
+
+- It vouches only through `checker-check.sh ... send`. A share that fails twice is never vouched for.
+- One account on one machine. A second run on the same folder refuses to start; a second machine cannot make the share,
+  since the seed is on the first.
+- Files go up in parts of 1 GB through the rounds' coordinator (`COORDINATOR`), which gives links for the maker's own slot
+  only. `SELF_HOST=<address>` instead waits until you serve the three files at `<address>/<seed>/`.
+- Making, proving and checking a share take 88 to 117 GB of memory each. One runs at a time for each 125 GB the machine
+  has, whichever work folder it is for, so a 256 GB machine can serve two seats.
+- It keeps every file it fetched, because its vouch says so: 31.5 GB for each maker of each lock.
+- `local/maker-run-test.sh` runs all of it on a fork of mainnet with toy files. The prover and `taxis check-share` are
+  stand-ins there.
+
+The rest of this section is the same, by hand.
+
 ## Maker
 
 Once, and again whenever its commitments run low:
@@ -134,6 +171,10 @@ base address, and the three files are found at `<uri>/share.lock`, `<uri>/checke
 A host that cannot serve a file of that size can hold it in pieces: put a list at `<uri>/parts.txt`, a line a piece,
 `<file> <place, from 0> <bytes> <sha256> <web address>`, for all three files. `checker-fetch.sh` reads the list first,
 fetches the pieces, compares each with the list and joins them; `checker-check.sh` then checks the files as always.
+
+The other form is a manifest: `ipfs://<cid>` of a text with one line a part, `<slot> <file> <part or -> <bytes> <sha256>
+<cid>`, for hosts that do not serve a 31 GB object. `checker-fetch.sh` reads both, and `share-parts.mjs` joins the parts.
+A manifest is trusted for nothing: `checker-check.sh` reads the joined files.
 
 ### What a maker's machine needs
 
@@ -336,8 +377,8 @@ rehearsal of 27 Dec ended before them, when its lock missed the share deadline (
 
 ## Not here
 
-- Watching for events. The scripts read the state when they are run; nothing here waits for a draw or a listing.
-- Hosting the files. Each maker needs a web host that serves a file of about 30 GiB, or its pieces and a `parts.txt`,
-  for as long as the lock lives.
-- `drop`, `settle`, `claim`, `reclaim`, `expire`, `expose`, `disarm`: one `cast send` each, as the contracts' comments
+- Watching, for an asker. `maker-run.sh` waits for a maker's draws; nothing here waits for a listing.
+- The files' host. `maker-run.sh` uses the rounds' coordinator, or yours: a web host that serves a file of about 30 GiB, or its
+  pieces and a `parts.txt`. They have to stay up for as long as the lock lives.
+- `drop`, `settle`, `claim` (`maker-run.sh` sends the maker's own), `reclaim`, `expire`, `expose`, `disarm`: one `cast send` each, as the contracts' comments
   describe them.

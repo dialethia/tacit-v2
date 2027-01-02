@@ -25,9 +25,10 @@ export function idbStore(dbName, storeName) {
     r.onsuccess = () => ok(r.result);
     r.onerror = () => no(r.error);
   });
-  const run = async (mode, f) => {
+  const run = async (mode, f, guard) => {
     const db = await open();
     try {
+      guard?.();
       return await new Promise((ok, no) => {
         const tx = db.transaction(storeName, mode), req = f(tx.objectStore(storeName));
         tx.oncomplete = () => ok(req.result);
@@ -35,7 +36,7 @@ export function idbStore(dbName, storeName) {
       });
     } finally { db.close(); }
   };
-  return { get: (k) => run('readonly', (s) => s.get(k)).then((v) => (v instanceof Uint8Array ? v : v ? new Uint8Array(v) : null)), set: (k, v) => run('readwrite', (s) => s.put(v, k)) };
+  return { get: (k) => run('readonly', (s) => s.get(k)).then((v) => (v instanceof Uint8Array ? v : v ? new Uint8Array(v) : null)), set: (k, v, guard) => run('readwrite', (s) => s.put(v, k), guard) };
 }
 
 export const FLAG = 'tacit-pool-v2';

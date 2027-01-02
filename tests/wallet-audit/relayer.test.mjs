@@ -535,7 +535,12 @@ await t('expired session cannot hand off a relay or self payment, even after the
         confirm: async () => { if (stop === 'confirm') expired = true; return true; },
         prove: async (input) => { proofs++; if (stop === 'prove') expired = true; return stubProve(input); },
       });
+      if (expired) {
+        await assert.rejects(w.sync(), /expired session/);
+        expired = false;
+      }
       await w.sync();
+      expired = stop === 'start';
       const balance = w.balance(ETH);
       await assert.rejects(w.withdraw({ recipient: '0x' + '31'.repeat(20), asset: ETH, units: 90n, self }), /expired session/);
       assert.equal(proofs, ['prove', 'journal'].includes(stop) ? 1 : 0);
@@ -548,6 +553,39 @@ await t('expired session cannot hand off a relay or self payment, even after the
       assert.equal(reopened.balance(ETH), balance);
     }
   }
+});
+
+await t('a concurrent refresh invalidates confirmation and never submits the old quote', async () => {
+  const chain = threeNotes(), relay = relayOf(() => 10n, () => ({ state: 'landed' }));
+  const w = open(ROOT, chain, relay, { confirm: async () => {
+    await w.sync();
+    return true;
+  } });
+  await assert.rejects(big(w), /refreshed during confirmation/);
+  assert.equal(relay.sent.length, 0);
+  await w.sync();
+  assert.equal(w.balance(ETH), 1000n);
+});
+
+await t('a rescan waits for a verified root and excludes overlapping writes', async () => {
+  const chain = threeNotes();
+  let unavailable = false, attempts = 0;
+  const w = open(ROOT, chain, {}, { rpc: async (method, params) => {
+    if (unavailable && method === 'eth_call') { attempts++; return '0x'; }
+    return chain.rpc(method, params);
+  } });
+  await w.sync();
+  unavailable = true;
+  const before = w.notes(ETH);
+  const scan = w.rescan();
+  assert.throws(() => w.reserveInner(), /busy/);
+  await assert.rejects(w.sync(), /busy/);
+  await assert.rejects(scan, /verify the pool root/);
+  assert.equal(attempts, 2);
+  assert.deepEqual(w.notes(ETH), before);
+  unavailable = false;
+  await w.rescan();
+  assert.deepEqual(w.notes(ETH), before);
 });
 
 done('relayer');
